@@ -17,12 +17,15 @@ test('anatomical angles round-trip', () => {
 test('X-ray plan: lengthening follows the neck length', () => {
   // M1 along +y (image down = distal? here head below base), trapezium surface 2 mm proximal to the base
   const pts = { m1base: [100, 100], m1head: [100, 400], dastR: [80, 90], dastU: [120, 90] };
-  const st = { ...xrDefaults('touch'), cupDepth: 0, cutMm: 6, neckInView: 0 };
+  const st = { ...xrDefaults('touch'), cupDepth: 0, cupProud: 0, cutMm: 6, neckInView: 0 };
   const L = {};
   for (const n of ['S15', 'M15', 'L15']) L[n] = xrPlan(pts, 0.1, { ...st, neck: n }).mm.lengthening;
   assert.ok(Math.abs(L.M15 - L.S15 - 2) < 1e-6 && Math.abs(L.L15 - L.M15 - 2) < 1e-6);
   // base 1 mm from the surface, 6 mm resected, S neck 6 - 0.8 = 5.2 mm, head centre at the rim plane: the column moves 1 + 6 - 5.2 = 1.8 mm proximally
   assert.ok(Math.abs(L.S15 + 1.8) < 1e-6, String(L.S15));
+  // a cup left 1 mm proud and a stem left 0.5 mm proud each lengthen by that much; the cut levels are unchanged
+  const P = xrPlan(pts, 0.1, { ...st, neck: 'S15', cupProud: 1, stemProud: 0.5 }).mm.lengthening;
+  assert.ok(Math.abs(P - (L.S15 + 1.5)) < 1e-6, String(P));
 });
 
 test('circle through three points', () => {

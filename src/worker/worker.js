@@ -21,6 +21,7 @@ import { ctArch } from '../cmc/length.js';
 import { boneMesh } from '../cmc/mesh.js';
 import { buildObstacles, movingBody, romSweep, kinContext, sweptTrim, poseContacts } from '../cmc/kinematics.js';
 import { drr } from '../cmc/drr.js';
+import { apPose, AP_DEFAULTS } from '../cmc/apview.js';
 import { focusVolume } from '../core/focus.js';
 import { findROI } from '../core/resample.js';
 import { indexToWorld, len3 } from '../core/affine.js';
@@ -51,6 +52,7 @@ self.onmessage = async (ev) => {
     else if (m.type === 'pose') pose(m.plan, m.ra, m.pa, m.seq);
     else if (m.type === 'auto') post({ type: 'auto', plan: autoPlan(S.ctx, m.system, { lengthTarget: m.lengthTarget }) });
     else if (m.type === 'xray') await xray(m.id);
+    else if (m.type === 'apview') await apViewMsg(m.view || AP_DEFAULTS);
   } catch (e) {
     post({ type: 'error', message: (e && e.message) || String(e), during: m.type });
   }
@@ -124,13 +126,11 @@ async function identifyAndPlan(ids, p0) {
   const art = articularAnatomy(seg, id);
   const canal = canalProfile(seg, id);
   const ctx = planContext(seg, id, art, canal);
-  S = { ...S, id, art, canal, ctx };
+  S = { ...S, id, art, canal, ctx, thumbPts: null, thumbChain: null };
   progress(p0 + 0.05, 'Planning the implant');
   await tick();
   const plan = autoPlan(ctx, 'touch');
-  let arch = null;
-  try { arch = ctArch(seg, id, art, labelPoints); } catch { arch = null; }
-  const image = (() => { try { return drr(seg, id); } catch { return null; } })();
+  const { arch, image } = apView(AP_DEFAULTS);
   const meshes = await allMeshes(seg, id, p0 + 0.08);
   const transfer = [...meshes.transfer];
   if (image) transfer.push(image.gray.buffer);
@@ -140,10 +140,40 @@ async function identifyAndPlan(ids, p0) {
       ok: true, warnings: [...id.warnings, ...art.warnings], bones: boneList(seg, id), meshes: meshes.list,
       ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
-      plan, arch: arch && { deficitMm: arch.arch && arch.arch.deficitMm, residualMm: arch.arch && arch.arch.residualMm, ledoux: arch.ledoux, m1Ulnar: arch.m1Ulnar, m2Radial: arch.m2Radial },
+      plan, arch: archPayload(arch),
       drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
     },
   }, transfer);
+}
+
+/**
+ * The CT seen as an AP radiograph with the thumb moved to the radiographic position (apview.js), the arch measured
+ * there. o: { ra, pa } in degrees, or { scan: true } for the thumb where the scan shows it.
+ */
+function apView(o) {
+  const { seg, id, art } = S;
+  let pose = null;
+  try { pose = o.scan ? null : apPose(id, art, o); } catch { pose = null; }
+  if (pose && !S.thumbPts) {
+    S.thumbChain = thumbChain(seg, id);
+    S.thumbPts = [id.ids.m1, ...S.thumbChain].flatMap((l) => labelPoints(seg.labels, seg.grid, l, 3));
+  }
+  let arch = null;
+  try { arch = ctArch(seg, id, art, labelPoints, pose); } catch { arch = null; }
+  let image = null;
+  try { image = drr(seg, id, pose ? { pose, moving: S.thumbChain, thumbPts: S.thumbPts } : {}); } catch { image = null; }
+  return { arch, image };
+}
+function archPayload(arch) {
+  return arch && { deficitMm: arch.arch && arch.arch.deficitMm, residualMm: arch.arch && arch.arch.residualMm, ledoux: arch.ledoux, landmarks: arch.landmarks, pose: arch.pose, note: arch.note };
+}
+async function apViewMsg(o) {
+  if (!S || !S.id) return;
+  progress(0.5, 'Rendering the X-ray view');
+  await tick();
+  const { arch, image } = apView(o);
+  progress(1, '');
+  post({ type: 'apview', arch: archPayload(arch), drr: image }, image ? [image.gray.buffer] : []);
 }
 
 /** Bones distal to M1 (phalanges, sesamoids): they move with the thumb. */
@@ -218,8 +248,8 @@ async function allMeshes(seg, id, p0) {
 /** Edits of a plan, in the form used by the meshing and the motion analysis. */
 function editsOf(plan, ev) {
   const id = S.id;
-  const trap = { planes: [{ p: ev.cup.rim, n: ev.cup.axis }], cavity: ev.cup, spheres: [], voxels: [] };
-  const m1 = { planes: [{ p: ev.stem.top, n: ev.stem.axis.map((x) => -x) }], spheres: [], voxels: [] };
+  const trap = { planes: [{ p: ev.cup.cut || ev.cup.rim, n: ev.cup.axis }], cavity: ev.cup, spheres: [], voxels: [] };
+  const m1 = { planes: [{ p: ev.stem.cut || ev.stem.top, n: ev.stem.axis.map((x) => -x) }], spheres: [], voxels: [] };
   if (ev.beak) m1.planes.push({ p: ev.beak.p, n: ev.beak.n });
   const other = new Map();
   for (const e of plan.edits || []) {
@@ -231,7 +261,7 @@ function editsOf(plan, ev) {
 }
 
 function kinEdits(plan, ev) {
-  const id = S.id, out = [{ type: 'cut', label: id.ids.trapezium, p: ev.cup.rim, n: ev.cup.axis }];
+  const id = S.id, out = [{ type: 'cut', label: id.ids.trapezium, p: ev.cup.cut || ev.cup.rim, n: ev.cup.axis }];
   for (const e of plan.edits || []) {
     if (e.type === 'sphere') out.push({ type: 'sphere', label: e.label, p: e.p, r: e.r });
     if (e.type === 'voxels') {

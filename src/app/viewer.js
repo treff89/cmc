@@ -1,5 +1,8 @@
 // three.js viewer: bones, resections, implants, and the thumb taken through its range of motion.
 // Mouse: left-drag rotates, right-drag pans, wheel zooms, double-click re-centres on the point under the cursor.
+// Click an implant component to adjust it (onPickImplant). OrbitControls fixes its "up" direction when it is created,
+// so the controls are re-created whenever the view's up direction changes (otherwise dragging turns the model in
+// unexpected directions once the camera has been re-oriented).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { cupGroup, stemGroup } from './implant3d.js';
@@ -29,11 +32,10 @@ export class PlanViewer {
     this.key = new THREE.DirectionalLight(0xffffff, 1.7);
     this.scene.add(this.key);
     this.scene.add(this.key.target);
-    this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.15;
-    this.controls.zoomToCursor = true;
-    this.controls.addEventListener('change', () => this.requestRender());
+    this.controls = null;
+    this._controlsFor(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 300);
+    this.boneOpacity = 1;
+    this.gizmo = new THREE.Group();
     this.root = new THREE.Group();
     this.scene.add(this.root);
     this.bones = new Map(); // label -> { mesh, role, orig geometry }
@@ -41,28 +43,50 @@ export class PlanViewer {
     this.fixedImplant = new THREE.Group();
     this.overlay = new THREE.Group();
     this.root.add(this.m1Group, this.fixedImplant, this.overlay);
+    this.scene.add(this.gizmo);
     this.mode = 'plan';
     this.ghost = true;
     this.onPick = null;
     this.needsRender = true;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
-    canvas.addEventListener('dblclick', (e) => { const h = this.hit(e); if (h) { this.controls.target.copy(h.point); this.requestRender(); } });
+    canvas.addEventListener('dblclick', (e) => { const h = this.hit(e); if (h && this.controls) { this.controls.target.copy(h.point); this.requestRender(); } });
     canvas.addEventListener('pointerdown', (e) => { this._down = [e.clientX, e.clientY]; });
     canvas.addEventListener('pointerup', (e) => {
       if (!this._down || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - this._down[0], e.clientY - this._down[1]);
       this._down = null;
-      if (moved < 4 && this.onPick) { const h = this.hit(e); if (h) this.onPick(h, e); }
+      if (moved >= 4) return;
+      const imp = this.pickImplants && this.hitImplant(e);
+      if (imp && this.onPickImplant) { this.onPickImplant(imp, e); return; }
+      if (this.onPick) { const h = this.hit(e); if (h) this.onPick(h, e); else if (this.onPickNothing) this.onPickNothing(e); }
     });
     const loop = () => {
       requestAnimationFrame(loop);
-      const moved = this.controls.update();
+      const moved = this.controls ? this.controls.update() : false;
       if (moved || this.needsRender) { this.needsRender = false; this.render(); }
     };
     requestAnimationFrame(loop);
   }
 
   requestRender() { this.needsRender = true; }
+
+  /** (Re)create the orbit controls looking at `target` from `target + dir * dist` with `up` (THREE vectors). */
+  _controlsFor(target, dir, up, dist) {
+    if (this.controls) this.controls.dispose();
+    const cam = this.camera;
+    cam.up.copy(up).normalize();
+    cam.position.copy(target.clone().add(dir.clone().normalize().multiplyScalar(dist)));
+    cam.lookAt(target);
+    const c = new OrbitControls(cam, this.canvas);
+    c.enableDamping = true; c.dampingFactor = 0.15;
+    c.rotateSpeed = 0.9; c.zoomSpeed = 1.1; c.panSpeed = 0.9;
+    c.screenSpacePanning = true; c.zoomToCursor = true;
+    c.target.copy(target);
+    c.addEventListener('change', () => this.requestRender());
+    c.update();
+    this.controls = c;
+    this.requestRender();
+  }
 
   resize() {
     const el = this.canvas.parentElement, w = el.clientWidth, h = el.clientHeight;
@@ -74,7 +98,7 @@ export class PlanViewer {
 
   render() {
     this.key.position.copy(this.camera.position);
-    this.key.target.position.copy(this.controls.target);
+    if (this.controls) this.key.target.position.copy(this.controls.target);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -102,6 +126,7 @@ export class PlanViewer {
       this.bones.set(m.label, entry);
       if (this.thumb.has(m.label)) this.m1Group.add(mesh); else this.root.add(mesh);
     }
+    this.setBoneOpacity(this.boneOpacity);
     this.frameView();
   }
 
@@ -112,19 +137,60 @@ export class PlanViewer {
     const f = a.frame;
     const c = a.M1 ? v3(a.M1.base).lerp(v3(a.M1.head), 0.25) : new THREE.Vector3();
     const look = dir === 'radial' ? v3(f.radial) : dir === 'dorsal' ? v3(f.palmar).negate() : dir === 'distal' ? v3(f.distal) : v3(f.palmar);
-    this.controls.target.copy(c);
-    this.camera.up.copy(dir === 'distal' ? v3(f.palmar) : v3(f.distal));
-    this.camera.position.copy(c.clone().add(look.multiplyScalar(260)));
-    this.camera.lookAt(c);
-    this.requestRender();
+    this._controlsFor(c, look, dir === 'distal' ? v3(f.palmar) : v3(f.distal), 260);
   }
 
   fitAll() {
     const box = new THREE.Box3().setFromObject(this.root);
     if (box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
-    this.controls.target.copy(c);
-    this.camera.position.copy(c.clone().add(new THREE.Vector3(0, 0, r * 3)));
+    this._controlsFor(c, new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), Math.max(60, r * 3));
+  }
+
+  /** See-through bones: opacity < 1 shows the implants inside them. */
+  setBoneOpacity(op) {
+    this.boneOpacity = op;
+    for (const b of this.bones.values()) {
+      const m = b.mesh.material, base = b.role ? 1 : 0.55;
+      const o = Math.min(base, op);
+      m.transparent = o < 0.999; m.opacity = o; m.depthWrite = o >= 0.999; m.needsUpdate = true;
+      b.mesh.renderOrder = o < 0.999 ? 2 : 0;
+    }
+    this.requestRender();
+  }
+
+  /** Implant component under the cursor: { kind: 'cup' | 'stem' | 'neck', point } or null. */
+  hitImplant(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    const groups = [...this.fixedImplant.children, ...this.m1Group.children.filter((c) => c.userData && c.userData.kind === 'stem')].filter((g) => g.visible);
+    const h = rc.intersectObjects(groups, true)[0];
+    if (!h) return null;
+    // the bone in front hides the implant unless the bones are see-through
+    if (this.boneOpacity >= 0.999) {
+      const hb = rc.intersectObjects([...this.bones.values()].map((b) => b.mesh).filter((m) => m.visible && m.material.opacity >= 0.999), false)[0];
+      if (hb && hb.distance < h.distance - 0.5) return null;
+    }
+    let o = h.object, part = null;
+    while (o && !(o.userData && o.userData.kind)) { if (o.userData && o.userData.part) part = o.userData.part; o = o.parent; }
+    if (!o) return null;
+    return { kind: part || o.userData.kind, point: h.point };
+  }
+
+  /** Highlight a component and draw its adjustment directions (arrows: world-space unit vectors with labels). */
+  setGizmo(kind, arrows = []) {
+    dispose(this.gizmo, true);
+    const tint = (g, on) => g && g.traverse((o) => { if (o.material && o.material.emissive) o.material.emissive.setHex(on ? 0x203a5a : 0x000000); });
+    for (const g of this.fixedImplant.children) tint(g, kind === 'cup');
+    for (const g of this.m1Group.children) if (g.userData && g.userData.kind === 'stem') tint(g, kind === 'stem' || kind === 'neck');
+    for (const a of arrows) {
+      const ar = new THREE.ArrowHelper(v3(a.dir).normalize(), v3(a.at), a.len || 9, a.color, 2.2, 1.4);
+      ar.traverse((o) => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 30; });
+      if (a.followM1) { ar.matrixAutoUpdate = true; this.m1Group.updateMatrixWorld(); ar.applyMatrix4(this.m1Group.matrix); }
+      this.gizmo.add(ar);
+    }
     this.requestRender();
   }
 

@@ -15,17 +15,18 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
 1. **Segmentation.** Bones are separated automatically (valley detection plus a watershed with shape-aware merging and splitting). The tool then identifies M1, the trapezium, M2, M3, the trapezoid and the scaphoid, and the side. *Fix bones* lets you re-assign M1 or trapezium pieces by clicking.
 2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile (cortical inner width every 1 mm).
 3. **Automatic plan (TOUCH defaults).**
-   - Cup: 9 mm conical, centred in the trapezium, oriented per Brauns 2019, at a depth that keeps it inside the bone.
-   - Stem: the largest size that fills ≤ 79% of the canal.
+   - Cup: 9 mm conical, centred in the trapezium, oriented per Brauns 2019. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
+   - Stem: the largest size that fills ≤ 94% of the canal (width and depth), seated flush with the M1 cut.
    - Neck: 15° offset, with its length chosen for the length target.
    - Resection: the M1 base cut perpendicular to its axis, plus a volar beak cut.
 4. **Manual adjustment.**
    - Implant system, cup, stem, neck and neck rotation.
-   - Cup tilts, shift and depth.
-   - The M1 resection level.
+   - Cup tilts and shift.
+   - Trapezial resection depth, separately from how proud the cup stands above the cut.
+   - The M1 resection level, separately from how proud the stem stands above it.
    - The beak cut.
 
-   The 3D view updates live and shows the removed bone as a ghost.
+   The 3D view updates live and shows the removed bone as a ghost. **Click a component** (cup, stem or neck) to open its adjustment menu; arrows in the view show each direction. *See-through bones* shows the implant against the cortices.
 5. **Checks.**
    - Cup containment and the thinnest bone wall.
    - Trapezium remaining under the cup pole.
@@ -37,11 +38,11 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - implant-on-bone impingement;
    - neck-on-cup contact (the mobility cone).
 
-   The map shows which bone blocks each position, how much of an editable functional envelope is free, and where the contacts are. *Play circumduction* animates the thumb.
+   The map shows which bone blocks each position, how much of an editable functional envelope is free, and where the contacts are. Opening the Motion tab plays the thumb automatically: a loop around the functional envelope, then a wider loop toward the limits, with contacts shown live. Click the map to stop at a position.
 7. **Osteophytes.** Remove bone with a brush, or let *auto-trim* remove exactly what blocks the functional envelope.
 8. **Length.**
    - Post-op lengthening of the thumb column, with a warning beyond +2 mm of the target.
-   - Pre-op shortening from the M1–M2 arch (Duché & Trabelsi 2022) and the Ledoux M1/M2 ratio, measured on a CT-derived radiograph. The landmarks are placed automatically and can be dragged.
+   - Pre-op shortening from the M1–M2 arch (Duché & Trabelsi 2022) and the Ledoux M1/M2 ratio, measured on a **simulated AP radiograph**. Before projecting, the CT thumb is moved rigidly to the radiographic position: 45° radial abduction, in the plane of the palm (adjustable). The rotations follow the joint's two axes (Hollister 1992), so a collapsed or subluxed M1 base stays where the CT shows it. All landmarks, including the four arch points, are placed automatically and can be dragged.
 
 ### From a radiograph only (DICOM, PNG or JPEG)
 
@@ -62,12 +63,15 @@ See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimen
 
 ## Validation so far
 
-Two de-identified cases with known TOUCH implants, each with pre-op CT, pre-op radiographs and post-op radiographs (not distributed):
+Three de-identified cases with known TOUCH implants (not distributed). Cases 1 and 2 have pre-op CT, pre-op radiographs and post-op radiographs. Case 3 has pre-op radiographs, a pre-op wrist MR and post-op radiographs.
 
 | Case | Implanted | Auto plan |
 |---|---|---|
 | 1 | C9 cup, stem 0, S 15° neck | C9, stem 0, S 15° |
 | 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, S 15° (M = +2 mm, i.e. lengthening ~3 mm; the arch suggests a pre-op shortening) |
+| 3 | C9 cup (measured), stem 4 | X-ray mode on the pre-op AP: stem 3–4, depending on the canal reading |
+
+M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by eye: case 1 +7.5 mm vs +6.0 to +7.6 mm; case 2 +2.2 mm vs +0.5 to +1.9 mm. In the CT scan position the automatic arch hit its ±8 mm search limit on case 1.
 
 ## Testing
 

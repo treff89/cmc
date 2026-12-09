@@ -114,7 +114,7 @@ function labelNear(ob, p) {
 export function movingBody(seg, m1Label, ev, sys, edits = []) {
   const { labels, grid } = seg;
   const [nx, ny, nz] = grid.dims, plane = nx * ny;
-  const T = ev.stem.top, ax = ev.stem.axis, vox = grid.voxel;
+  const T = ev.stem.cut || ev.stem.top, ax = ev.stem.axis, vox = grid.voxel; // bone ends at the cut face
   const beak = ev.beak; // oblique volar-beak cut: plane through `p` with normal `n` (points into the removed side)
   const m1edits = edits.filter((e) => e.label === m1Label);
   const pts = [], kind = [];
@@ -138,13 +138,13 @@ export function movingBody(seg, m1Label, ev, sys, edits = []) {
   const u = unit(perpTo(Math.abs(nd[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], nd)), w = cross(nd, u);
   for (let s = 1.0; s <= L - 2.2; s += 0.5) for (let k = 0; k < 12; k++) {
     const ph = (k / 12) * 2 * Math.PI;
-    pts.push(add(add(T, mul(nd, s)), add(mul(u, rs * Math.cos(ph)), mul(w, rs * Math.sin(ph))))); kind.push(1);
+    pts.push(add(add(ev.stem.top, mul(nd, s)), add(mul(u, rs * Math.cos(ph)), mul(w, rs * Math.sin(ph))))); kind.push(1);
   }
   const collarR = 3.2;
   const cu = unit(perpTo(u, ax)), cw = cross(ax, cu);
   for (let k = 0; k < 24; k++) {
     const ph = (k / 24) * 2 * Math.PI;
-    pts.push(add(T, add(mul(cu, collarR * Math.cos(ph)), mul(cw, collarR * Math.sin(ph))))); kind.push(2);
+    pts.push(add(ev.stem.top, add(mul(cu, collarR * Math.cos(ph)), mul(cw, collarR * Math.sin(ph))))); kind.push(2);
   }
   void hd; void sys;
   return { pts, kind };

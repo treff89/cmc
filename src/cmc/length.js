@@ -11,6 +11,7 @@
 // Ledoux M1/M2 ratio: (scaphotrapezial joint to the M1 head) / (M2 base to head), both on the AP view. Reported values:
 // 0.70 before and 0.78 after TOUCH arthroplasty (Touch publications synthesis); no normal range is assumed here.
 import { fitCircle2 } from './vec.js';
+import { applyPose, posedBone } from './apview.js';
 
 const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const dot2 = (a, b) => a[0] * b[0] + a[1] * b[1];
@@ -50,32 +51,44 @@ export function ledouxRatio({ stt, m1Head, m2Base, m2Head }) {
 
 /**
  * CT: project the bones on the AP plane (x = radial, y = distal; the view along the palmar axis) and extract the
- * arch borders and the Ledoux landmarks automatically.
+ * arch borders and the Ledoux landmarks automatically. `pose` (from apview.apPose) moves the M1 to the radiographic
+ * position first; without it the thumb is measured where the scan shows it.
+ * Also returns the four arch landmarks of the radiographic protocol (world points, posed) for the X-ray view.
  */
-export function ctArch(seg, id, art, labelPoints) {
+export function ctArch(seg, id, art, labelPoints, pose = null) {
   if (!id.M2) return null;
   const f = id.frame, O = id.M2.base;
+  const M1 = posedBone(pose, id.M1);
   const P = (p) => [dot3(sub3(p, O), f.radial), dot3(sub3(p, O), f.distal)];
   const m2 = labelPoints(seg.labels, seg.grid, id.ids.m2, 1);
-  const m1 = labelPoints(seg.labels, seg.grid, id.ids.m1, 1);
-  // M2 radial border over its proximal 40%
+  const m1 = labelPoints(seg.labels, seg.grid, id.ids.m1, 1).map((p) => applyPose(pose, p));
+  // M2 radial border over its proximal 40% (and the mid-shaft for the landmark)
   const L2 = id.M2.length, bins2 = new Map();
+  let mid2 = null, base2 = null;
   for (const p of m2) {
     const t = dot3(sub3(p, id.M2.base), id.M2.axis);
+    const q = P(p);
+    if (Math.abs(t - 0.5 * L2) < 1 && (!mid2 || q[0] > mid2.q[0])) mid2 = { q, p };
+    if (Math.abs(t - 0.1 * L2) < 1 && (!base2 || q[0] > base2.q[0])) base2 = { q, p };
     if (t < 0 || t > 0.4 * L2) continue;
-    const q = P(p), k = Math.round(q[1]);
+    const k = Math.round(q[1]);
     const cur = bins2.get(k);
     if (!cur || q[0] > cur[0]) bins2.set(k, q);
   }
   // M1 ulnar border (the side facing M2) over its proximal 55%
-  const u = unit2(P(add3(O, id.M1.axis))), n = [-u[1], u[0]];
-  const m1b = P(id.M1.base), m2c = P(id.M2.centre);
+  const u = unit2(P(add3(O, M1.axis))), n = [-u[1], u[0]];
+  const m1b = P(M1.base), m2c = P(id.M2.centre);
   const toward = dot2(sub2(m2c, m1b), n) > 0 ? n : [-n[0], -n[1]];
-  const L1 = id.M1.length, bins1 = new Map();
+  const L1 = M1.length, bins1 = new Map();
+  let mid1 = null, beak = null;
   for (const p of m1) {
-    const t = dot3(sub3(p, id.M1.base), id.M1.axis);
+    const t = dot3(sub3(p, M1.base), M1.axis);
+    const q = P(p), along = dot2(sub2(q, m1b), u), side = dot2(sub2(q, m1b), toward);
+    if (Math.abs(t - 0.5 * L1) < 1 && (!mid1 || side > mid1.side)) mid1 = { side, p };
+    // the beak: the ulnar corner of the base, i.e. the point furthest toward M2 and proximally
+    if (t < 0.2 * L1) { const sc = side - 0.5 * along; if (!beak || sc > beak.sc) beak = { sc, p }; }
     if (t < 0.03 * L1 || t > 0.55 * L1) continue;
-    const q = P(p), along = dot2(sub2(q, m1b), u), side = dot2(sub2(q, m1b), toward), k = Math.round(along);
+    const k = Math.round(along);
     const cur = bins1.get(k);
     if (!cur || side > cur.side) bins1.set(k, { side, q });
   }
@@ -84,8 +97,12 @@ export function ctArch(seg, id, art, labelPoints) {
   const arch = archDeficit({ m1Ulnar, m2Radial, m1Axis: u });
   // Ledoux landmarks
   const stt = art.past ? P(art.past.c) : null;
-  const led = ledouxRatio({ stt, m1Head: P(id.M1.head), m2Base: P(id.M2.base), m2Head: P(id.M2.head) });
-  return { arch, ledoux: led, m1Ulnar, m2Radial, project: P, m1AxisUV: u, note: 'Measured on the CT projected along the palmar axis in the scan position of the thumb.' };
+  const led = ledouxRatio({ stt, m1Head: P(M1.head), m2Base: P(id.M2.base), m2Head: P(id.M2.head) });
+  const landmarks = mid2 && base2 && mid1 && beak ? { arch1: mid2.p, arch2: base2.p, arch3: mid1.p, beak: beak.p } : null;
+  return {
+    arch, ledoux: led, m1Ulnar, m2Radial, project: P, m1AxisUV: u, landmarks, pose: pose ? { from: pose.from, to: pose.to } : null,
+    note: pose ? `Measured on the CT projected along the palmar axis with the thumb moved to ${pose.to.ra.toFixed(0)}° radial and ${pose.to.pa.toFixed(0)}° palmar abduction.` : 'Measured on the CT projected along the palmar axis in the scan position of the thumb.',
+  };
 }
 
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

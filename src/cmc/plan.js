@@ -2,7 +2,11 @@
 //
 // A plan is a small JSON object (saved/loaded by the app) holding only the surgeon's choices; everything else is
 // recomputed from the scan by evaluatePlan():
-//   { v:1, system, cup:{id, incRU, incDP, shiftR, shiftP, depth}, stem:{id}, neck:{id, rot}, m1Cut:{t}, edits:[...] }
+//   { v:1, system, cup:{id, incRU, incDP, shiftR, shiftP, depth, proud}, stem:{id, proud}, neck:{id, rot}, m1Cut:{t},
+//     edits:[...] }
+// cup.depth is the trapezial resection: the flat cut lies this far below the reference level of the distal surface.
+// cup.proud is how far the cup rim stands above that cut (press-fit cups are usually left ~1 mm proud).
+// stem.proud is how far the stem top (neck seat) stands above the M1 cut face (0 = flush; negative = countersunk).
 // Angles in degrees, distances in mm. Cup inclinations are relative to the proximal articular surface of the
 // trapezium (PAST, scaphotrapezial facet): incRU > 0 tilts the cup to face radially, incDP > 0 dorsally.
 // m1Cut.t is the resection level measured along the M1 shaft axis from the most proximal point of the M1 base.
@@ -15,12 +19,16 @@ import { add, sub, mul, dot, cross, unit, len, perpTo, angle, rotAxis, mvec, RAD
 
 export const PLAN_RULES = {
   neckLossMm: 0.8, // head centre sits this much short of the nominal neck length (measured on 2 post-op radiograph sets)
-  stemFillMax: 0.79, // largest stem filling at most this fraction of the canal at every level (calibrated: 2 cases, size 0 and XS)
+  stemFillMax: 0.94, // largest stem filling at most this fraction of the canal (width and depth) at every level; calibrated on 2 cases: size 0 (fill 0.91) and XS (its size 0 would fill 0.97)
   cupLevelPct: 0.3, // reference rim level: this percentile of the distal articular surface heights ("flush with the worn area")
   maxRUdeg: 20, // Brauns 2019: radial/ulnar inclination beyond 20° destabilises
   lengthenWarnMm: 2, // lengthening beyond this (or beyond the arch deficit + this) is flagged (Decroix: de Quervain)
   m1CutBeyondFacetMm: 2.0, // default M1 resection: this far distal to the centre of the M1 base articular surface
+  cupProudMm: { conical: 1.0, spherical: 0.5, hemispherical: 0.5 }, // default height of the cup rim above the trapezial cut (surgeon's habit)
 };
+
+/** Default proud height for a cup. */
+export const cupProudDefault = (cup) => (cup && PLAN_RULES.cupProudMm[cup.shape]) ?? 0;
 
 /** Precompute everything a plan evaluation needs from the scan. */
 export function planContext(seg, id, art, canal) {
@@ -43,7 +51,7 @@ const incOf = (ctx, a) => ({
 /** Automatic plan for a system. Defaults: TOUCH 9 mm conical cup, 15° offset neck (length chosen), stem by canal fill. */
 export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {}) {
   const sys = SYSTEMS[systemKey];
-  const plan = { v: 1, system: systemKey, cup: { id: sys.defaults.cup, incRU: 0, incDP: 0, shiftR: 0, shiftP: 0, depth: 0 }, stem: { id: sys.stems[0].id }, neck: { id: sys.defaults.neck, rot: 0 }, m1Cut: { t: 4 }, edits: [] };
+  const plan = { v: 1, system: systemKey, cup: { id: sys.defaults.cup, incRU: 0, incDP: 0, shiftR: 0, shiftP: 0, depth: 0, proud: cupProudDefault(cupOf(sys, sys.defaults.cup)) }, stem: { id: sys.stems[0].id, proud: 0 }, neck: { id: sys.defaults.neck, rot: 0 }, m1Cut: { t: 4 }, edits: [] };
   // cup: centred on the distal articular surface, as perpendicular to it as bone cover allows (K-wire technique),
   // within the Brauns limits relative to the PAST (no dorsal inclination, radial/ulnar ±20°) when the PAST is credible
   Object.assign(plan.cup, optimiseCup(ctx, sys, plan.cup.id));
@@ -88,7 +96,7 @@ export function optimiseCup(ctx, sys, cupId) {
     return { sc, cv };
   };
   const tryC = (c) => { const r = score(c); if (!best || r.sc < best.sc) best = { sc: r.sc, c: { ...c }, cv: r.cv }; };
-  const base = { incRU: round1(inc0.ru), incDP: round1(inc0.dp), shiftR: 0, shiftP: 0, depth: 0 };
+  const base = { incRU: round1(inc0.ru), incDP: round1(inc0.dp), shiftR: 0, shiftP: 0, depth: 0, proud: cupProudDefault(cup) };
   for (let dr = -30; dr <= 30; dr += 6) for (let dd = -30; dd <= 30; dd += 6) tryC({ ...base, incRU: round1(inc0.ru + dr), incDP: round1(inc0.dp + dd) });
   for (let it = 0; it < 3; it++) {
     const c0 = { ...best.c }, st = [3, 1.5, 0.75][it], sh = [1, 0.5, 0.25][it];
@@ -112,9 +120,11 @@ function cupGeometry(ctx, sys, cup, c) {
   }
   const sr = unit(perpTo(frame.radial, a)), sp = unit(cross(a, sr));
   const spP = dot(sp, frame.palmar) < 0 ? mul(sp, -1) : sp;
-  const rim = add(add(cD, mul(a, hRef - (c.depth || 0))), add(mul(sr, c.shiftR || 0), mul(spP, c.shiftP || 0)));
+  const proud = c.proud ?? 0;
+  const cut = add(add(cD, mul(a, hRef - (c.depth || 0))), add(mul(sr, c.shiftR || 0), mul(spP, c.shiftP || 0)));
+  const rim = add(cut, mul(a, proud));
   const C = sub(rim, mul(a, val(sys.innerCentreDepth) || 0));
-  return { centre: C, rim, axis: a, d: val(cup.d), h: val(cup.h), shape: cup.shape, profile: cupProfile(sys, cup), radialU: sr, palmarU: spP };
+  return { centre: C, rim, cut, proud, axis: a, d: val(cup.d), h: val(cup.h), shape: cup.shape, profile: cupProfile(sys, cup), radialU: sr, palmarU: spP };
 }
 
 /** Fill ratio of every stem size at resection level tCut (max over levels of stem/canal width and depth). */
@@ -157,9 +167,11 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   const secs = ctx.canal.sections.filter((s) => s.ok);
   const near = (t) => secs.reduce((b, s) => (!b || Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), null);
   const sc = near(tCut + 6) || near(tCut);
-  const T = sc ? sub(sc.centre, mul(ax, sc.t - tCut)) : add(M1.base, mul(ax, tCut)); // canal centre at the cut, along the shaft axis
+  const Tc = sc ? sub(sc.centre, mul(ax, sc.t - tCut)) : add(M1.base, mul(ax, tCut)); // canal centre at the cut, along the shaft axis
+  const stemProud = (plan.stem && plan.stem.proud) || 0;
+  const T = sub(Tc, mul(ax, stemProud)); // stem top (neck seat): proud = proximal of the cut face
   const wDir = ctx.canal.wDir, dDir = ctx.canal.dDir;
-  const stemGeom = { top: T, axis: ax, wDir, dDir, length: val(stem.length), id: stem.id };
+  const stemGeom = { top: T, cut: Tc, proud: stemProud, axis: ax, wDir, dDir, length: val(stem.length), id: stem.id };
   // oblique volar-beak cut (technique step 2): from `beak.offset` mm palmar of the stem axis on the cut face, rising
   // distally at `beak.angle` degrees from the cut face; removes the palmar-proximal corner of the M1 base
   const bk = { offset: 3.5, angle: 45, on: true, ...(plan.beak || {}) };
@@ -167,7 +179,7 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   if (bk.on) {
     const a = bk.angle * RAD;
     const n = unit(add(mul(dDir, Math.sin(a)), mul(ax, -Math.cos(a))));
-    beak = { p: add(T, mul(dDir, bk.offset)), n, offset: bk.offset, angle: bk.angle };
+    beak = { p: add(Tc, mul(dDir, bk.offset)), n, offset: bk.offset, angle: bk.angle };
   }
   // ── neck & head ──
   const off = (neck.offset || 0) * RAD;
@@ -255,6 +267,7 @@ function cupCover(ctx, g) {
     for (let k = 0; k < 24; k++) {
       const ph = (k / 24) * 2 * Math.PI, c = Math.cos(ph), s = Math.sin(ph);
       const radial = add(mul(u, c), mul(v, s));
+      if (zz > -(g.proud || 0) + 1e-6) continue; // the proud part stands above the cut, out of the bone by design
       const p = add(g.rim, add(mul(radial, r), mul(a, zz)));
       // outward normal of the profile (rotate tangent by -90° in the r-z plane)
       const nr = -tz[1], nz = tz[0];

@@ -3,7 +3,7 @@
 // M1 axis from the resection level, the head centre (rigid with M1) is brought to the cup centre and the M1 translation
 // along its axis is the lengthening. Units: landmark coordinates in image pixels, results in mm.
 import { SYSTEMS, cupOf, stemOf, neckOf, val, cupProfile, stemSection } from './implants.js';
-import { PLAN_RULES } from './plan.js';
+import { PLAN_RULES, cupProudDefault } from './plan.js';
 
 export const XR_LANDMARKS = [
   { key: 'm1head', label: 'M1 head — centre', short: 'M1 head', color: '#7fb4ff' },
@@ -43,7 +43,7 @@ export function circle3(a, b, c) {
 /** Default settings for a system. */
 export function xrDefaults(system = 'touch') {
   const sys = SYSTEMS[system];
-  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: 6, cupDepth: 1.0, cupTilt: 0, cupShift: 0, autoStem: true, lengthTarget: 0, magnification: 1.05 };
+  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: 6, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, autoStem: true, lengthTarget: 0, magnification: 1.05 };
 }
 
 /**
@@ -90,12 +90,15 @@ export function xrPlan(pts, mmPerPx, st) {
   const a = unit(rot(n, st.cupTilt || 0));
   const ta = perp(a);
   const cup = cupOf(sys, st.cup), stemSel = stemOf(sys, st.stem), neck = neckOf(sys, st.neck);
-  const rim = add(add(D, mul(a, -(st.cupDepth || 0))), mul(ta, st.cupShift || 0));
+  // trapezial cut `cupDepth` below the distal surface line; the cup rim stands `cupProud` above the cut
+  const cut = add(add(D, mul(a, -(st.cupDepth || 0))), mul(ta, st.cupShift || 0));
+  const rim = add(cut, mul(a, st.cupProud || 0));
   const C = sub(rim, mul(a, val(sys.innerCentreDepth) || 0));
   const prof = cupProfile(sys, cup);
   const cupPoly = [...prof.map(([r, z]) => add(add(rim, mul(ta, r)), mul(a, z))), ...prof.slice().reverse().map(([r, z]) => add(add(rim, mul(ta, -r)), mul(a, z)))];
   // stem sizing from the canal width at the isthmus
-  const T = add(B, mul(u, st.cutMm));
+  const Tc = add(B, mul(u, st.cutMm)); // M1 cut face
+  const T = sub(Tc, mul(u, st.stemProud || 0)); // stem top (neck seat), proud of the cut
   const fits = [];
   let canal = null;
   if (pts.canalR && pts.canalU) {

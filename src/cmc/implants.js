@@ -13,12 +13,14 @@ export const SOURCES = {
   ifu: 'TOUCH CMC 1 Prosthesis IFU 110-21B004.02 & US surgical technique 110-32E007.00 (FDA PMA P240020, labelling, 2025)',
   sscp: 'TOUCH CMC1 Summary of Safety and Clinical Performance (RCSPC 110-32C005.02, Keri Medical) §C.1.1',
   brochure: 'TOUCH brochure SB_110-002.02 (2025) and TOUCH Range CB 110_74.00 (2026)',
-  xray: 'Measured on two calibrated post-operative radiograph sets of known TOUCH components (this project)',
+  xray: 'Measured on three calibrated post-operative radiograph sets of known TOUCH components (stems XS, 0 and 4; this project)',
+  interp: 'Interpolated between the measured sizes 0 and 4',
   oaCase: 'Measured on the published post-operative radiographs of a known size-1 stem, scaled by the 9 mm cup: Arch Orthop Trauma Surg 2025, doi:10.1007/s00402-025-05751-w, Fig. 4 (CC BY 4.0)',
   maiaST: 'MAÏA surgical technique (Groupe Lépine; distributor copy)',
   raskin: 'Raskin et al., Acta Orthop Belg 2025;91:309 (theoretical ROM 137° dual mobility)',
   touchCone: 'Keri Medical product information: 116° mobility cone',
-  osteotec: 'Osteotec ELiS product page (no dimensions published)',
+  osteotec: 'Osteotec ELiS product page',
+  elis: 'ELiS TMC replacement manual (Beznoska), catalogue: stems (CC), DM necks, DM cups',
 };
 
 const dim = (v, prov, src) => ({ v, prov, src });
@@ -30,16 +32,18 @@ const touchCups = [
   { id: 'S9', shape: 'spherical', d: dim(9, 'published', 'sscp'), h: dim(5.2, 'published', 'sscp'), ref: 'CTO09' },
   { id: 'S10', shape: 'spherical', d: dim(10, 'published', 'sscp'), h: dim(5.7, 'published', 'sscp'), ref: 'CTO10' },
 ];
-// Stem lengths: size 0 and XS measured (24.7 / 23.1 mm after magnification correction), others by the 2 mm step
-// typical of homothetic small-joint stems (MAÏA: 24/26/28/30 mm). Width = medio-lateral at the stem top.
+// Stems: XS, 0 and 4 measured on calibrated post-operative radiographs of known components (tip to the neck-seat notch;
+// magnification from the 9 mm cup, out-of-plane tilt from a three-view fit: research/implant-dimensions.md). Sizes 1-3
+// are interpolated between 0 and 4. Width = medio-lateral at the stem top; the dorso-palmar depth is about the same
+// (lateral views: 1.00-1.08 x the width).
 const touchStems = [
-  ['XS', 23.0, 6.9, 'measured'], ['0', 25.0, 7.1, 'measured'], ['1', 27.0, 7.5, 'measured', 'oaCase'],
-  ['2', 29.0, 7.9, 'estimated'], ['3', 31.0, 8.3, 'estimated'], ['4', 33.0, 8.7, 'estimated'],
-].map(([id, L, W, prov, src], k) => ({
+  ['XS', 22.9, 6.9, 'measured'], ['0', 24.8, 7.1, 'measured'], ['1', 25.6, 7.8, 'interpolated'],
+  ['2', 26.5, 8.5, 'interpolated'], ['3', 27.3, 9.1, 'interpolated'], ['4', 28.1, 9.8, 'measured'],
+].map(([id, L, W, prov], k) => ({
   id, ref: `STO${id}`, rank: k,
-  length: dim(L, prov, prov === 'measured' ? src || 'xray' : null),
-  width: dim(W, prov === 'measured' && !src ? 'measured' : 'estimated', 'xray'), // medio-lateral at the top
-  depth: dim(+(W * 0.78).toFixed(2), 'estimated', null), // dorso-palmar (trilobe section, flat dorsal side)
+  length: dim(L, prov === 'measured' ? 'measured' : 'estimated', prov === 'measured' ? 'xray' : 'interp'),
+  width: dim(W, prov === 'measured' ? 'measured' : 'estimated', prov === 'measured' ? 'xray' : 'interp'), // medio-lateral at the top
+  depth: dim(+(W * 1.03).toFixed(2), prov === 'measured' ? 'measured' : 'estimated', 'xray'), // dorso-palmar
   tip: dim(2.4, 'measured', 'xray'),
 }));
 const touchNecks = [];
@@ -65,7 +69,7 @@ export const TOUCH = {
     'K-wire centred and perpendicular to the trapezium surface; ream over the wire; cup seated to the coated part.',
     'Trial necks: avoid over-tensioning and impingement; aim ½–1 head-size piston under traction.',
   ],
-  srcNote: 'Sizes and cup heights published (IFU, SSCP). Stem lengths XS/0/1 measured on radiographs of known implants; sizes 2–4 estimated.',
+  srcNote: 'Sizes and cup heights published (IFU, SSCP). Stems XS, 0 and 4 measured on calibrated radiographs of known implants; sizes 1–3 interpolated.',
 };
 
 export const TOUCH_PLUS = {
@@ -91,27 +95,36 @@ export const MAIA = {
 };
 
 // ── ELiS ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// Catalogue (ELiS manual, Beznoska): cementless stem (CC) sizes 1-5+ with length L and top width A; dual-mobility cups
+// Konos (conical) and Sphere, Ø9/Ø10; DM necks straight or valgus 15° (and 15°/ante), L 12-18 mm measured from the
+// bottom of the taper to the head centre, DM head (polyethylene) Ø7.7 mm. The taper sits inside the stem, so the
+// length above the stem top is L minus the taper (~5.6 mm, estimated from the catalogue drawings).
+const ELIS_TAPER = 5.6;
 export const ELIS = {
   key: 'elis', name: 'ELiS', maker: 'Beznoska (Osteotec, UK/IE)', mobility: 'dual',
   cups: [
-    { id: 'C9', shape: 'conical', d: dim(9, 'estimated', null), h: dim(5.5, 'estimated', null), ref: 'conical 9' },
-    { id: 'C10', shape: 'conical', d: dim(10, 'estimated', null), h: dim(6, 'estimated', null), ref: 'conical 10' },
-    { id: 'H9', shape: 'hemispherical', d: dim(9, 'estimated', null), h: dim(5, 'estimated', null), ref: 'hemispherical 9' },
-    { id: 'H10', shape: 'hemispherical', d: dim(10, 'estimated', null), h: dim(5.5, 'estimated', null), ref: 'hemispherical 10' },
+    { id: 'K9', shape: 'conical', d: dim(9, 'published', 'elis'), h: dim(5.5, 'estimated', null), ref: 'Konos DM CC Ø9 · 413178' },
+    { id: 'K10', shape: 'conical', d: dim(10, 'published', 'elis'), h: dim(6, 'estimated', null), ref: 'Konos DM CC Ø10 · 413179' },
+    { id: 'S9', shape: 'spherical', d: dim(9, 'published', 'elis'), h: dim(5, 'estimated', null), ref: 'Sphere DM CC Ø9 · 413176' },
+    { id: 'S10', shape: 'spherical', d: dim(10, 'published', 'elis'), h: dim(5.5, 'estimated', null), ref: 'Sphere DM CC Ø10 · 413177' },
   ],
-  stems: [['1', 24, 6.6], ['2', 26, 7.2], ['3', 28, 7.8], ['4', 30, 8.4], ['5', 32, 9.0]].map(([id, L, W], k) => ({
-    id, ref: id, rank: k, length: dim(L, 'estimated', null), width: dim(W, 'estimated', null), depth: dim(+(W * 0.78).toFixed(2), 'estimated', null), tip: dim(2.4, 'estimated', null),
+  stems: [['1', 26, 7, '413021'], ['1+', 26, 8, '413026'], ['2', 27, 8, '413022'], ['2+', 27, 9, '413027'], ['3', 29, 9, '413023'], ['4', 30, 10, '413024'], ['5', 32, 11, '413025'], ['5+', 32, 12, '413028']].map(([id, L, W, ref], k) => ({
+    id, ref, rank: k, length: dim(L, 'published', 'elis'), width: dim(W, 'published', 'elis'), depth: dim(+(W * 0.9).toFixed(2), 'estimated', null), tip: dim(2.6, 'estimated', null),
   })),
-  necks: [['S', 6], ['M', 8], ['L', 10]].flatMap(([id, len]) => [
-    { id: `${id}0`, label: `${id} straight`, size: id, length: dim(len, 'estimated', null), offset: 0, ref: `${id} straight` },
-    { id: `${id}15`, label: `${id} offset`, size: id, length: dim(len, 'estimated', null), offset: 15, ref: `${id} offset` },
+  necks: [12, 14, 16, 18].flatMap((L) => [
+    { id: `${L}-0`, label: `DM straight L${L}`, size: `${L}`, length: dim(+(L - ELIS_TAPER).toFixed(1), 'estimated', null), offset: 0, ref: `DM straight ${L} · 4130${62 + (L - 12) / 2}` },
+    { id: `${L}-15`, label: `DM valgus 15° L${L}`, size: `${L}`, length: dim(+(L - ELIS_TAPER).toFixed(1), 'estimated', null), offset: 15, ref: `DM valgus 15° ${L} · 4130${67 + (L - 12) / 2}` },
   ]),
-  head: dim(4, 'estimated', null), liner: { od: dim(7, 'estimated', null), id: dim(4, 'estimated', null) }, cupInner: dim(7, 'estimated', null),
+  head: dim(4, 'estimated', null), liner: { od: dim(7.7, 'published', 'elis'), id: dim(4, 'estimated', null) }, cupInner: dim(7.7, 'published', 'elis'),
   innerCentreDepth: dim(0, 'estimated', null), neckShaft: dim(2.6, 'estimated', null), collar: { d: dim(6.2, 'estimated', null), t: dim(1.0, 'estimated', null) },
   mobilityConeDeg: dim(120, 'estimated', null),
-  defaults: { cup: 'C9', neck: 'M15', resectionMm: 5 },
-  technique: ['Single- and dual-mobility heads, hemispherical or conical cups, straight and offset necks (Osteotec).'],
-  srcNote: 'No ELiS dimensions are published; generic geometry for orientation only — verify against the manufacturer templates.',
+  defaults: { cup: 'K9', neck: '14-15', resectionMm: 5 },
+  technique: [
+    'M1 base resected with the resection block and an oscillating saw, keeping the resection to a minimum (ELiS manual).',
+    'Rasp from the smallest size until the rasp face lines up with the cut; the stem goes to the same depth as the rasp.',
+    'Trial reduction: four neck lengths (12, 14, 16, 18 mm), straight, valgus 15° or valgus 15° with ante-inclination.',
+  ],
+  srcNote: 'Stem lengths and widths, cup diameters, neck lengths and DM head Ø published (ELiS manual catalogue). Neck length above the stem (catalogue L minus the taper), cup heights and stem depth estimated.',
 };
 
 export const SYSTEMS = { touch: TOUCH, touchplus: TOUCH_PLUS, maia: MAIA, elis: ELIS };

@@ -4,11 +4,13 @@ import { PlanViewer } from './viewer.js';
 import { Image2D } from './image2d.js';
 import { RomMap, ROM_COLORS } from './romview.js';
 import { PdfDoc } from './pdf.js';
-import { SYSTEMS, SOURCES, val } from '../cmc/implants.js';
+import { SYSTEMS, SOURCES, val, neckOf } from '../cmc/implants.js';
 import { poseRotation, ROM_DEFAULTS } from '../cmc/kinematics.js';
-import { XR_LANDMARKS, xrPlan, xrDefaults } from '../cmc/xrayplan.js';
+import { XR_LANDMARKS, xrPlan, xrDefaults, XR_FILL_MAX } from '../cmc/xrayplan.js';
 import { drrPixel } from '../cmc/drr.js';
+import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
+import { cupProudDefault, PLAN_RULES } from '../cmc/plan.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -157,6 +159,7 @@ worker.onmessage = (ev) => {
   else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [] }; renderPanel(); requestEval(); }
   else if (m.type === 'xray') startXray(m.payload);
   else if (m.type === 'pickThumb') showThumbPicker(m);
+  else if (m.type === 'apview') onApView(m);
 };
 
 // ───────────────────────── app shell ─────────────────────────
@@ -166,6 +169,9 @@ function enterApp() {
   if (!viewer) {
     viewer = new PlanViewer($('#gl'));
     viewer.onPick = onPick3d;
+    viewer.onPickImplant = (h) => { if (st.mode === 'ct' && st.plan && !st.pickBones && st.tool !== 'brush') { st.impSel = h.kind; renderImplantPop(); } };
+    viewer.onPickNothing = () => { if (st.impSel) closeImplantPop(); };
+    viewer.pickImplants = true;
     img2d = new Image2D($('#xr'));
     img2d.labelsOn = true;
   }
@@ -180,6 +186,9 @@ function setView(v) {
   if (is2d) { img2d.resize(); } else { viewer.resize(); viewer.setMode(v === 'motion' ? 'plan' : st.preop ? 'preop' : 'plan'); }
   if (v !== 'motion' && viewer) { viewer.setM1Matrix(null); viewer.setContacts(null); }
   if (v === 'motion' && st.mode === 'ct' && !st.rom) requestRom();
+  if (v === 'motion' && st.mode === 'ct' && st.rom && !anim) startMotion();
+  if (v !== 'motion' && anim) stopMotion();
+  renderImplantPop();
   renderPanel();
   renderTools();
 }
@@ -207,26 +216,42 @@ function onAnalyzed(a) {
   st.plan = pend && pend.plan ? { ...pend.plan } : { ...a.plan, lengthTarget: 0 };
   if (pend && pend.functional) st.functional = { ...pend.functional };
   st.pendingPlan = null;
-  // X-ray view: CT-derived radiograph with the length landmarks placed automatically
-  if (a.drr) {
-    st.xr = { img: a.drr, mmPerPx: a.drr.mmPerPx, pts: autoDrrLandmarks(a), settings: { ...xrDefaults('touch') }, fromCT: true };
-    img2d.setImage({ w: a.drr.w, h: a.drr.h, gray: a.drr.gray });
-    img2d.defs = XR_LANDMARKS.filter((d) => ['m1head', 'm1base', 'stt', 'm2base', 'm2head', 'arch1', 'arch2', 'arch3', 'beak'].includes(d.key));
-    img2d.points = st.xr.pts;
-    img2d.active = null;
-    img2d.overlay = drawCtOverlay;
-    img2d.onChange = () => { renderPanel(); };
-  }
+  // X-ray view: CT-derived radiograph (thumb moved to the radiographic position) with the length landmarks placed
+  st.apView = (pend && pend.apView) || { ...AP_VIEW_DEFAULT };
+  const otherView = !!(pend && pend.apView && (pend.apView.scan || pend.apView.ra !== AP_VIEW_DEFAULT.ra || pend.apView.pa !== AP_VIEW_DEFAULT.pa));
+  if (a.drr) setCtRadiograph(a, !otherView && pend ? pend.xrPts : null);
+  if (otherView) { st.pendingXrPts = pend.xrPts || null; worker.postMessage({ type: 'apview', view: st.apView }); }
   setView('plan');
   requestEval();
 }
 
+const AP_VIEW_DEFAULT = { ra: 45, pa: 0 };
+function setCtRadiograph(a, savedPts = null) {
+  st.xr = { img: a.drr, mmPerPx: a.drr.mmPerPx, pts: savedPts ? { ...savedPts } : autoDrrLandmarks(a), settings: { ...xrDefaults('touch') }, fromCT: true };
+  img2d.setImage({ w: a.drr.w, h: a.drr.h, gray: a.drr.gray });
+  img2d.defs = XR_LANDMARKS.filter((d) => ['m1head', 'm1base', 'stt', 'm2base', 'm2head', 'arch1', 'arch2', 'arch3', 'beak'].includes(d.key));
+  img2d.points = st.xr.pts;
+  img2d.active = null;
+  img2d.overlay = drawCtOverlay;
+  img2d.onChange = () => { renderPanel(); };
+}
+function onApView(m) {
+  if (!st.a || !m.drr) { toast('Could not render the X-ray view.', 'bad'); return; }
+  st.a.drr = m.drr; st.a.arch = m.arch;
+  const keep = st.pendingXrPts; st.pendingXrPts = null;
+  setCtRadiograph(st.a, keep);
+  if (st.view === 'xray') img2d.resize();
+  renderPanel();
+}
+
 function autoDrrLandmarks(a) {
-  const d = a.drr, P = (p) => drrPixel(d, p), pts = {};
-  pts.m1head = P(a.M1.head); pts.m1base = P(a.M1.base);
+  const d = a.drr, P = (p) => drrPixel(d, p), T = (p) => P(poseThumb(d.pose, p)), pts = {};
+  pts.m1head = T(a.M1.head); pts.m1base = T(a.M1.base);
   if (a.anatomy && a.anatomy.stt) pts.stt = P(a.anatomy.stt);
   if (a.M2) { pts.m2base = P(a.M2.base); pts.m2head = P(a.M2.head); }
-  // The M1–M2 arch points are left for the user: on a CT the thumb is not in the radiographic position.
+  // M1-M2 arch points: placed only when the thumb was moved to the radiographic position (they are already posed)
+  const L = a.arch && a.arch.landmarks;
+  if (d.pose && L) for (const k of ['arch1', 'arch2', 'arch3', 'beak']) if (L[k]) pts[k] = P(L[k]);
   return pts;
 }
 
@@ -245,6 +270,7 @@ function onEvaluated(p) {
   st.ev = p.ev;
   viewer.setPlan(st.plan, p.ev, p.meshes);
   if (st.view === 'motion' && st.pose) applyPose(st.pose.ra, st.pose.pa, false);
+  renderImplantPop();
   renderPanel();
   renderLegend();
   if (st.view !== 'motion') hud(null);
@@ -261,10 +287,8 @@ function onRom(r) {
   if (romMap) romMap.set(r);
   hud(null);
   renderPanel();
-  if (!st.pose) {
-    // start at the centre of the functional envelope
-    applyPose(st.functional.ra, st.functional.pa);
-  }
+  if (!st.pose) applyPose(st.functional.ra, st.functional.pa); // the centre of the functional envelope
+  if (st.view === 'motion' && !anim) startMotion();
 }
 
 function applyPose(ra, pa, fetchContacts = true) {
@@ -291,24 +315,83 @@ function boneName(l) {
   return `bone #${l}`;
 }
 
-// animation through the functional envelope
+// Motion: the thumb plays automatically and continuously through the functional envelope, then a wider loop that
+// reaches the limits; contacts are refreshed a few times per second. Clicking the map or "Pause" stops it.
 let anim = null;
-function playCircumduction() {
-  if (anim) { cancelAnimationFrame(anim); anim = null; renderTools(); return; }
-  const f = st.functional, t0 = performance.now();
+function stopMotion() { if (anim) cancelAnimationFrame(anim); anim = null; renderTools(); }
+function startMotion() {
+  if (anim || !st.a || !st.a.ok || !st.ev) return;
+  const t0 = performance.now();
+  let lastFetch = 0;
   const step = (t) => {
-    const a = ((t - t0) / 6000) * 2 * Math.PI;
-    const ra = f.ra + f.rRa * Math.cos(a), pa = f.pa + f.rPa * Math.sin(a);
-    applyPose(ra, pa, false);
-    if (st.rom) {
-      const s = st.rom.ras[1] - st.rom.ras[0];
-      const cell = st.rom.cells.find((c) => Math.abs(c.ra - ra) <= s / 2 && Math.abs(c.pa - pa) <= s / 2);
-      if (cell) hud(el('div', {}, el('b', {}, `RA ${ra.toFixed(0)}° · PA ${pa.toFixed(0)}°`), el('div', { class: cell.what === 'free' ? 'w note' : 'w bad' }, cell.what === 'free' ? 'Free' : cell.what === 'cone' ? 'Neck–cup contact' : `Impingement (${boneName(cell.label)})`)));
-    }
-    if (a < 2 * Math.PI) anim = requestAnimationFrame(step); else { anim = null; renderTools(); applyPose(ra, pa); }
+    if (st.view !== 'motion') { anim = null; return; }
+    const f = st.functional, loop = 7000, k = (t - t0) / loop, wide = Math.floor(k) % 2 === 1, a = (k % 1) * 2 * Math.PI;
+    const sc = wide ? 1.6 : 1; // every other loop goes 60% beyond the functional envelope, toward the limits
+    const ra = f.ra + sc * f.rRa * Math.cos(a), pa = f.pa + sc * f.rPa * Math.sin(a);
+    const fetchNow = t - lastFetch > 280;
+    if (fetchNow) lastFetch = t;
+    applyPose(ra, pa, fetchNow);
+    anim = requestAnimationFrame(step);
   };
   anim = requestAnimationFrame(step);
   renderTools();
+}
+function playCircumduction() { if (anim) stopMotion(); else startMotion(); }
+
+// ── implant adjustment popover: click a component in the 3D view ──
+const GIZMO = { radial: 0xff6b6b, palmar: 0x5fd38d, axis: 0x6aa9ff };
+const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+function closeImplantPop() { st.impSel = null; $('#imp-pop').hidden = true; viewer.setGizmo(null); }
+function renderImplantPop() {
+  const box = $('#imp-pop'), k = st.impSel;
+  if (!k || !st.plan || !st.ev || st.mode !== 'ct' || st.view === 'xray') { box.hidden = true; if (viewer) viewer.setGizmo(null); return; }
+  const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
+  const upd = (fn) => { fn(); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
+  const r1 = (x) => Math.round(x * 100) / 100;
+  const btn = (label, fn, title = '') => el('button', { class: 'btn small', title, onclick: () => upd(fn) }, label);
+  const sw = (c) => { const e = el('span', { class: 'sw' }); e.dataset.c = hex(c); return e; };
+  const row = (c, name, minus, value, plus) => el('div', { class: 'nrow' }, el('span', { class: 'k' }, c != null ? sw(c) : null, name), minus, el('span', { class: 'v' }, value), plus);
+  const cycle = (list, cur, d) => { const i = list.findIndex((x) => x.id === cur); return list[Math.max(0, Math.min(list.length - 1, i + d))].id; };
+  const rows = [];
+  let title = '', arrows = [];
+  if (k === 'cup') {
+    const cup = cupOf(sys, plan.cup.id), c = plan.cup;
+    title = `Cup · ${cup.shape} Ø${val(cup.d)} mm`;
+    rows.push(row(null, 'Size', btn('−', () => { c.id = cycle(sys.cups, c.id, -1); }), `${cup.shape} Ø${val(cup.d)}`, btn('+', () => { c.id = cycle(sys.cups, c.id, 1); })));
+    rows.push(row(GIZMO.radial, 'Shift', btn('ulnar', () => { c.shiftR = r1(c.shiftR - 0.5); }), `${fmt(c.shiftR, 1)} mm`, btn('radial', () => { c.shiftR = r1(c.shiftR + 0.5); })));
+    rows.push(row(GIZMO.palmar, 'Shift', btn('dorsal', () => { c.shiftP = r1(c.shiftP - 0.5); }), `${fmt(c.shiftP, 1)} mm`, btn('palmar', () => { c.shiftP = r1(c.shiftP + 0.5); })));
+    rows.push(row(GIZMO.radial, 'Tilt', btn('ulnar', () => { c.incRU = r1(c.incRU - 2); }), `${fmt(c.incRU, 0)}°`, btn('radial', () => { c.incRU = r1(c.incRU + 2); })));
+    rows.push(row(GIZMO.palmar, 'Tilt', btn('palmar', () => { c.incDP = r1(c.incDP - 2); }), `${fmt(c.incDP, 0)}°`, btn('dorsal', () => { c.incDP = r1(c.incDP + 2); })));
+    rows.push(row(GIZMO.axis, 'Trapezial cut', btn('less', () => { c.depth = r1(c.depth - 0.5); }), `${fmt(c.depth, 1)} mm`, btn('deeper', () => { c.depth = r1(c.depth + 0.5); })));
+    rows.push(row(GIZMO.axis, 'Cup proud', btn('−', () => { c.proud = r1((c.proud ?? 0) - 0.25); }), `${fmt(c.proud ?? 0, 2)} mm`, btn('+', () => { c.proud = r1((c.proud ?? 0) + 0.25); })));
+    arrows = [{ at: ev.cup.rim, dir: ev.cup.radialU, color: GIZMO.radial }, { at: ev.cup.rim, dir: ev.cup.palmarU, color: GIZMO.palmar }, { at: ev.cup.rim, dir: ev.cup.axis, color: GIZMO.axis }];
+  } else if (k === 'stem') {
+    const stem = stemOf(sys, plan.stem.id);
+    title = `Stem · size ${stem.id} (${val(stem.length)} mm${stem.length.prov === 'estimated' ? ', est.' : ''})`;
+    rows.push(row(null, 'Size', btn('−', () => { plan.stem.id = cycle(sys.stems, plan.stem.id, -1); }), stem.id, btn('+', () => { plan.stem.id = cycle(sys.stems, plan.stem.id, 1); })));
+    rows.push(row(GIZMO.axis, 'M1 cut', btn('less', () => { plan.m1Cut.t = r1(plan.m1Cut.t - 0.5); }), `${fmt(plan.m1Cut.t, 1)} mm`, btn('more', () => { plan.m1Cut.t = r1(plan.m1Cut.t + 0.5); })));
+    rows.push(row(GIZMO.axis, 'Stem proud', btn('−', () => { plan.stem.proud = r1((plan.stem.proud || 0) - 0.25); }), `${fmt(plan.stem.proud || 0, 2)} mm`, btn('+', () => { plan.stem.proud = r1((plan.stem.proud || 0) + 0.25); })));
+    const fit = (ev.stemFits || []).find((f) => f.id === stem.id);
+    if (fit) rows.push(el('div', { class: 'small muted' }, `canal fill ${Math.round(100 * fit.fill)}%`));
+    arrows = [{ at: ev.stem.top, dir: ev.stem.axis.map((x) => -x), color: GIZMO.axis, followM1: true }];
+  } else {
+    const neck = neckOf(sys, plan.neck.id), fam = sys.necks.filter((n) => n.offset === neck.offset), alt = sys.necks.find((n) => n.size === neck.size && n.offset !== neck.offset);
+    title = `Neck · ${neck.label}`;
+    rows.push(row(null, 'Length', btn('shorter', () => { plan.neck.id = cycle(fam, plan.neck.id, -1); }), neck.size || neck.id, btn('longer', () => { plan.neck.id = cycle(fam, plan.neck.id, 1); })));
+    if (alt) rows.push(el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Offset'), el('span', { class: 'v' }, `${neck.offset || 0}°`), btn(alt.offset ? `${alt.offset}° offset` : 'straight', () => { plan.neck.id = alt.id; })));
+    rows.push(row(null, 'Offset turned', btn('−15°', () => { plan.neck.rot = (plan.neck.rot || 0) - 15; }), `${plan.neck.rot || 0}°`, btn('+15°', () => { plan.neck.rot = (plan.neck.rot || 0) + 15; })));
+    arrows = [{ at: ev.neck.base, dir: ev.neck.dir, color: GIZMO.axis, len: 7, followM1: true }];
+  }
+  const L = ev.length.lengtheningMm, tgt = plan.lengthTarget || 0;
+  box.innerHTML = '';
+  box.append(
+    el('div', { class: 'row' }, el('b', {}, title), el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', title: 'Close', onclick: closeImplantPop }, '✕')),
+    ...rows,
+    el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L))),
+    el('p', { class: 'small muted' }, 'Arrows in the view show the directions. Click another component, or empty space to close.'));
+  paintSwatches(box);
+  box.hidden = false;
+  viewer.setGizmo(k, arrows);
 }
 
 function onPick3d(h, e) {
@@ -371,15 +454,15 @@ function renderPanel() {
   }
   const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
   const upd = (fn) => { fn(); st.rom = null; requestEval(); };
-  if (st.view === 'xray') { renderLengthCard(P); renderWarnings(P); return; }
+  if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
   // implant
-  const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { plan.cup.id = v; }));
+  const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, plan.cup.id)); plan.cup.id = v; if ((plan.cup.proud ?? was) === was) plan.cup.proud = cupProudDefault(cupOf(sys, v)); }));
   const stemSel = select(sys.stems.map((s) => ({ value: s.id, label: `${s.id} · ${val(s.length)} mm${s.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.stem.id, (v) => upd(() => { plan.stem.id = v; }));
   const neckSel = select(sys.necks.map((n) => ({ value: n.id, label: `${n.label}${n.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.neck.id, (v) => upd(() => { plan.neck.id = v; }));
   const sysSel = select(Object.values(SYSTEMS).map((s) => ({ value: s.key, label: `${s.name} — ${s.maker}` })), plan.system, (v) => { worker.postMessage({ type: 'auto', system: v, lengthTarget: plan.lengthTarget || 0 }); });
   const fits = ev && ev.stemFits ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...ev.stemFits.map((f) => el('th', {}, f.id))),
-    el('tr', {}, el('td', {}, 'canal fill'), ...ev.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= 0.79 ? 'ok' : '' }, `${Math.round(100 * f.fill)}%`)))) : null;
+    el('tr', {}, el('td', {}, 'canal fill'), ...ev.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= PLAN_RULES.stemFillMax ? 'ok' : '' }, `${Math.round(100 * f.fill)}%`)))) : null;
   P.append(el('div', { class: 'card' },
     el('h3', {}, 'Implant', el('span', { class: 'spacer' }), el('button', { class: 'btn small', title: 'Recompute the automatic plan (cup position, stem size, neck length)', onclick: () => worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget || 0 }) }, 'Auto plan')),
     field('System', sysSel),
@@ -395,8 +478,10 @@ function renderPanel() {
       field('Cup dorsal(+)/palmar tilt °', num(plan.cup.incDP, 1, (v) => upd(() => { plan.cup.incDP = v; }))),
       field('Cup shift radial (mm)', num(plan.cup.shiftR, 0.5, (v) => upd(() => { plan.cup.shiftR = v; }))),
       field('Cup shift palmar (mm)', num(plan.cup.shiftP, 0.5, (v) => upd(() => { plan.cup.shiftP = v; }))),
-      field('Cup depth / trapezium cut (mm)', num(plan.cup.depth, 0.5, (v) => upd(() => { plan.cup.depth = v; }))),
-      field('M1 resection from base (mm)', num(plan.m1Cut.t, 0.5, (v) => upd(() => { plan.m1Cut.t = v; })))),
+      field('Trapezial resection below the surface (mm)', num(plan.cup.depth, 0.5, (v) => upd(() => { plan.cup.depth = v; }))),
+      field('Cup proud above the cut (mm)', num(plan.cup.proud ?? 0, 0.25, (v) => upd(() => { plan.cup.proud = v; }))),
+      field('M1 resection from base (mm)', num(plan.m1Cut.t, 0.5, (v) => upd(() => { plan.m1Cut.t = v; }))),
+      field('Stem proud above the M1 cut (mm)', num((plan.stem && plan.stem.proud) || 0, 0.25, (v) => upd(() => { plan.stem.proud = v; })))),
     el('div', { class: 'grid2' },
       field('Volar beak cut', select([{ value: 'on', label: 'yes (oblique, technique)' }, { value: 'off', label: 'no' }], (plan.beak && plan.beak.on === false) ? 'off' : 'on', (v) => upd(() => { plan.beak = { ...(plan.beak || {}), on: v === 'on' }; }))),
       field('Beak cut offset palmar (mm)', num((plan.beak && plan.beak.offset) ?? 3.5, 0.5, (v) => upd(() => { plan.beak = { ...(plan.beak || {}), offset: v }; })))),
@@ -404,6 +489,19 @@ function renderPanel() {
   renderLengthCard(P);
   renderChecks(P);
   renderWarnings(P);
+}
+
+function renderApViewCard(P) {
+  const v = st.apView || AP_VIEW_DEFAULT, d = st.a.drr;
+  const send = (nv) => { st.apView = nv; worker.postMessage({ type: 'apview', view: nv }); hud('Rendering the X-ray view'); };
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Simulated radiograph'),
+    el('div', { class: 'grid2' },
+      field('Thumb position', select([{ value: 'ap', label: 'radiographic (moved)' }, { value: 'scan', label: 'as scanned' }], v.scan ? 'scan' : 'ap', (x) => send(x === 'scan' ? { scan: true } : { ...AP_VIEW_DEFAULT, ra: v.ra ?? 45, pa: v.pa ?? 0 }))),
+      v.scan ? el('span') : field('Radial abduction M1–M2 (°)', num(v.ra ?? 45, 5, (x) => send({ ra: Math.max(0, Math.min(70, x)), pa: v.pa ?? 0 }))),
+      v.scan ? el('span') : field('Palmar abduction (°)', num(v.pa ?? 0, 5, (x) => send({ ra: v.ra ?? 45, pa: Math.max(-10, Math.min(60, x)) })))),
+    el('p', { class: 'small muted' }, d && d.pose ? `Thumb in the scan: ${fmt(d.pose.from.ra, 0, '°')} radial, ${fmt(d.pose.from.pa, 0, '°')} palmar abduction; moved rigidly about the trapeziometacarpal joint (the M1 base stays where the CT shows it, so a collapse or subluxation is kept).` : 'Thumb shown where the scan has it.'),
+    el('p', { class: 'src' }, 'Standard AP view for the M1–M2 arch: thumb in about 45° of abduction (Duché & Trabelsi 2022). Rotation axes after Hollister 1992: flexion-extension through the trapezium, abduction-adduction through the M1 base.')));
 }
 
 function renderLengthCard(P) {
@@ -424,7 +522,9 @@ function renderLengthCard(P) {
     el('div', { class: 'toolbar' },
       el('button', { class: 'btn small', disabled: !(arch && Number.isFinite(arch.deficitMm)), onclick: () => { plan.lengthTarget = Math.max(0, Math.round(arch.deficitMm * 2) / 2); worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget }); } }, 'Use the arch as target'),
       el('button', { class: 'btn small ghost', onclick: () => setView('xray') }, 'Adjust the arch on the X-ray view')),
-    st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, 'For the M1–M2 arch, place its four points on the X-ray view. The thumb is not in the standard radiographic position on a CT, so the pre-op radiograph is the better place to judge the arch.') : null,
+    st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, st.a.drr && st.a.drr.pose
+      ? `Arch measured on the CT seen as an AP radiograph with the thumb moved to ${fmt(st.a.drr.pose.to.ra, 0, '°')} radial abduction (scan position ${fmt(st.a.drr.pose.from.ra, 0, '°')} radial, ${fmt(st.a.drr.pose.from.pa, 0, '°')} palmar). The four arch points were placed automatically: check them on the X-ray view.`
+      : 'The X-ray view shows the thumb where the scan has it, not in the radiographic position: place the four arch points by hand, or switch the view to the simulated radiograph.') : null,
     el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (an arch broken by M1 collapse → lengthen by the deficit; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension, de Quervain).')));
 }
 
@@ -457,7 +557,7 @@ function renderMotion(P) {
   const cv = el('canvas', { id: 'rom' });
   card.append(cv);
   romMap = new RomMap(cv);
-  romMap.onPick = (c) => applyPose(c.ra, c.pa);
+  romMap.onPick = (c) => { stopMotion(); applyPose(c.ra, c.pa); };
   if (st.rom) romMap.set(st.rom);
   if (st.pose) romMap.setPose(st.pose);
   const r = st.rom;
@@ -490,6 +590,11 @@ function renderMotion(P) {
     el('p', { class: 'small muted' }, `${edits.length} edit${edits.length === 1 ? '' : 's'}: ${edits.filter((e) => e.type === 'sphere').length} brush, ${edits.filter((e) => e.auto).length} automatic. Auto-trim removes trapezium bone swept by the thumb in the functional envelope (+0.6 mm).`)));
 }
 
+function seeThroughChip() {
+  const on = viewer.boneOpacity < 1;
+  return el('button', { class: `chip ${on ? 'on' : ''}`, title: 'Semi-transparent bones: see the implant against the cortices', onclick: () => { viewer.setBoneOpacity(on ? 1 : 0.35); renderTools(); } }, 'See-through bones');
+}
+
 function renderTools() {
   const t = $('#view-tools'); t.innerHTML = '';
   if (st.mode !== 'ct' || !st.a || !st.a.ok) return;
@@ -498,6 +603,7 @@ function renderTools() {
       el('button', { class: `chip ${!st.preop ? 'on' : ''}`, onclick: () => { st.preop = false; viewer.setMode('plan'); renderTools(); } }, 'Planned'),
       el('button', { class: `chip ${st.preop ? 'on' : ''}`, onclick: () => { st.preop = true; viewer.setMode('preop'); renderTools(); } }, 'Pre-op'),
       el('button', { class: `chip ${viewer.ghost ? 'on' : ''}`, onclick: () => { viewer.setGhost(!viewer.ghost); renderTools(); } }, 'Removed bone'),
+      seeThroughChip(),
       el('button', { class: 'chip', onclick: () => viewer.frameView('palmar') }, 'Palmar'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('radial') }, 'Radial'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('dorsal') }, 'Dorsal'),
@@ -505,7 +611,8 @@ function renderTools() {
       el('button', { class: `chip ${st.pickBones ? 'on' : ''}`, onclick: () => { st.pickBones = !st.pickBones; renderTools(); if (st.pickBones) toast('Click a bone to re-assign it (M1 or trapezium).', 'note'); } }, 'Fix bones')));
   } else if (st.view === 'motion') {
     t.append(el('div', { class: 'chips' },
-      el('button', { class: `chip ${anim ? 'on' : ''}`, onclick: playCircumduction }, anim ? 'Stop' : 'Play circumduction'),
+      el('button', { class: `chip ${anim ? 'on' : ''}`, onclick: playCircumduction }, anim ? 'Pause motion' : 'Play motion'),
+      seeThroughChip(),
       el('button', { class: 'chip', onclick: () => viewer.frameView('palmar') }, 'Palmar'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('radial') }, 'Radial'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('distal') }, 'Axial')));
@@ -525,17 +632,19 @@ function drawCtOverlay(c, P, dpr) {
   if (!st.ev || !st.a || !st.a.drr) return;
   const d = st.a.drr, ev = st.ev, sh = ev.post.translate;
   const proj = (p) => P(drrPixel(d, p));
+  const projM1 = (p) => P(drrPixel(d, poseThumb(d.pose, p))); // points that move with the thumb
   const sys = SYSTEMS[st.plan.system] || SYSTEMS.touch;
   // cup silhouette (fixed)
   const cup = cupOf(sys, st.plan.cup.id), prof = cupProfile(sys, cup), a = ev.cup.axis, u = ev.cup.radialU, v = ev.cup.palmarU;
   const pts = [];
   for (let k = 0; k < 24; k++) { const ph = (k / 24) * 2 * Math.PI; for (const [r, z] of prof) pts.push(proj(add3(ev.cup.rim, add3(mul3(add3(mul3(u, Math.cos(ph)), mul3(v, Math.sin(ph))), r), mul3(a, z))))); }
   fillHull(c, pts, 'rgba(220,230,240,0.85)');
-  // stem inside the pre-op M1 (this is the pre-op image); the dashed line shows where the head goes (cup centre)
+  // stem inside the pre-op M1 (this is the pre-op image, thumb in the radiographic position); the dashed line shows
+  // where the head goes (the cup centre, fixed in the trapezium)
   const stem = stemOf(sys, st.plan.stem.id), sp = [];
-  for (let t = 0; t <= val(stem.length); t += 1) { const sec = stemSection(stem, Math.min(t, val(stem.length) - 0.01)); for (let k = 0; k < 12; k++) { const ph = (k / 12) * 2 * Math.PI; sp.push(proj(add3(ev.stem.top, add3(mul3(ev.stem.axis, t), add3(mul3(ev.stem.wDir, Math.cos(ph) * sec.w / 2), mul3(ev.stem.dDir, Math.sin(ph) * sec.d / 2)))))); } }
+  for (let t = 0; t <= val(stem.length); t += 1) { const sec = stemSection(stem, Math.min(t, val(stem.length) - 0.01)); for (let k = 0; k < 12; k++) { const ph = (k / 12) * 2 * Math.PI; sp.push(projM1(add3(ev.stem.top, add3(mul3(ev.stem.axis, t), add3(mul3(ev.stem.wDir, Math.cos(ph) * sec.w / 2), mul3(ev.stem.dDir, Math.sin(ph) * sec.d / 2)))))); } }
   fillHull(c, sp, 'rgba(190,200,210,0.75)');
-  const T = proj(ev.stem.top), H = proj(ev.neck.head), Hp = proj(add3(ev.neck.head, sh));
+  const T = projM1(ev.stem.top), H = projM1(ev.neck.head), Hp = proj(add3(ev.neck.head, sh));
   c.strokeStyle = 'rgba(230,236,242,0.95)'; c.lineWidth = 2.5 * dpr; c.beginPath(); c.moveTo(...T); c.lineTo(...H); c.stroke();
   c.beginPath(); c.arc(H[0], H[1], 3 * dpr, 0, 2 * Math.PI); c.fillStyle = '#fff'; c.fill();
   c.beginPath(); c.moveTo(...H); c.lineTo(...Hp); c.setLineDash([3 * dpr, 3 * dpr]); c.strokeStyle = '#ffd54a'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]);
@@ -621,15 +730,17 @@ function renderXrayPanel(P) {
   P.append(el('div', { class: 'card' }, el('h3', {}, 'Implant'),
     field('System', select(Object.values(SYSTEMS).map((q) => ({ value: q.key, label: `${q.name} — ${q.maker}` })), sysKey, (v) => upd(() => { Object.assign(s, xrDefaults(v), { magnification: s.magnification, lengthTarget: s.lengthTarget }); }))),
     el('div', { class: 'grid2' },
-      field('Cup', select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)}` })), s.cup, (v) => upd(() => { s.cup = v; }))),
+      field('Cup', select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)}` })), s.cup, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, s.cup)); s.cup = v; if ((s.cupProud ?? was) === was) s.cupProud = cupProudDefault(cupOf(sys, v)); }))),
       field('Stem', select([{ value: 'auto', label: `auto${r.ok && s.autoStem ? ` (${r.ids.stem})` : ''}` }, ...sys.stems.map((q) => ({ value: q.id, label: `${q.id} · ${val(q.length)} mm` }))], s.autoStem ? 'auto' : s.stem, (v) => upd(() => { s.autoStem = v === 'auto'; if (v !== 'auto') s.stem = v; }))),
       field('Neck', select(sys.necks.map((n) => ({ value: n.id, label: n.label })), s.neck, (v) => upd(() => { s.neck = v; }))),
       field('Neck offset seen in this view (°)', num(s.neckInView, 15, (v) => upd(() => { s.neckInView = v; }))),
       field('M1 resection from base (mm)', num(s.cutMm, 0.5, (v) => upd(() => { s.cutMm = v; }))),
-      field('Cup depth below the surface (mm)', num(s.cupDepth, 0.5, (v) => upd(() => { s.cupDepth = v; }))),
+      field('Trapezial resection below the surface (mm)', num(s.cupDepth, 0.5, (v) => upd(() => { s.cupDepth = v; }))),
+      field('Cup proud above the cut (mm)', num(s.cupProud ?? 0, 0.25, (v) => upd(() => { s.cupProud = v; }))),
+      field('Stem proud above the M1 cut (mm)', num(s.stemProud ?? 0, 0.25, (v) => upd(() => { s.stemProud = v; }))),
       field('Cup tilt (°)', num(s.cupTilt, 1, (v) => upd(() => { s.cupTilt = v; }))),
       field('Target lengthening (mm)', num(s.lengthTarget, 0.5, (v) => upd(() => { s.lengthTarget = v; })))),
-    r.stemFits && r.stemFits.length ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...r.stemFits.map((f) => el('th', {}, f.id))), el('tr', {}, el('td', {}, 'canal fill'), ...r.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= 0.79 ? 'ok' : '' }, Number.isFinite(f.fill) ? `${Math.round(100 * f.fill)}%` : '—')))) : null,
+    r.stemFits && r.stemFits.length ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...r.stemFits.map((f) => el('th', {}, f.id))), el('tr', {}, el('td', {}, 'canal fill'), ...r.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= XR_FILL_MAX ? 'ok' : '' }, Number.isFinite(f.fill) ? `${Math.round(100 * f.fill)}%` : '—')))) : null,
     el('p', { class: 'src' }, `${sys.srcNote} Neck offset: a 15° neck turned toward the palm is seen almost end-on on an AP view (0°) and fully on a lateral view (±90° → ±15°).`)));
   if (r.ok) {
     const L = r.mm.lengthening, tgt = s.lengthTarget || 0;
@@ -650,7 +761,7 @@ function renderXrayPanel(P) {
 // ───────────────────────── save / load / report ─────────────────────────
 $('#btn-json').addEventListener('click', () => {
   const data = { app: 'cmc-planner', v: 1, savedAt: new Date().toISOString(), mode: st.mode };
-  if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint() });
+  if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint(), apView: st.apView, xrPts: st.xr && st.xr.fromCT ? st.xr.pts : undefined });
   if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib };
   download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `cmc-plan-${new Date().toISOString().slice(0, 10)}.json`);
 });
@@ -664,7 +775,9 @@ async function loadPlanFile(f) {
     if (st.mode === 'ct' && data.plan) {
       const fp = fingerprint();
       if (data.fingerprint && fp && Math.abs(data.fingerprint.m1LengthMm - fp.m1LengthMm) > 2) toast('This plan was made on a different scan (M1 length differs); positions may not match.', 'bad');
-      st.plan = data.plan; if (data.functional) st.functional = data.functional; st.rom = null; renderPanel(); requestEval();
+      st.plan = data.plan; if (data.functional) st.functional = data.functional; st.rom = null;
+      if (data.apView) { st.apView = data.apView; st.pendingXrPts = data.xrPts || null; worker.postMessage({ type: 'apview', view: data.apView }); }
+      renderPanel(); requestEval();
     } else if (st.mode === 'xray' && data.xr) { Object.assign(st.xr, data.xr); img2d.points = st.xr.pts; img2d.draw(); renderPanel(); }
     else { st.pendingPlan = data; showError(''); progress(0, `Plan loaded (${data.mode === 'xray' ? 'X-ray' : 'CT'}). Now open the same ${data.mode === 'xray' ? 'radiograph' : 'CT'}; the plan will be applied.`); $('#bar').style.width = '0'; }
   } catch (e) { (st.mode ? toast : showError)(`Could not read the plan: ${e.message}`, 'bad'); }
@@ -696,7 +809,9 @@ async function buildReport() {
       ['Neck', `${neck.label}, offset rotation ${plan.neck.rot || 0}°`],
       ['M1 resection', `${plan.m1Cut.t.toFixed(1)} mm from the base, perpendicular to the M1 axis; volar beak cut ${plan.beak && plan.beak.on === false ? 'no' : 'yes'}`],
       ['Cup tilt', ev.cupInc ? `${fmt(ev.cupInc.ru, 0)}° radial, ${fmt(ev.cupInc.dp, 0)}° dorsal (vs ${ev.cupInc.ref})` : '—'],
-      ['Cup shift / depth', `${plan.cup.shiftR} mm radial, ${plan.cup.shiftP} mm palmar, depth ${plan.cup.depth} mm`],
+      ['Cup shift', `${plan.cup.shiftR} mm radial, ${plan.cup.shiftP} mm palmar`],
+      ['Trapezial resection', `${plan.cup.depth} mm below the reference surface; cup rim ${plan.cup.proud ?? 0} mm proud of the cut`],
+      ['Stem seating', `${(plan.stem && plan.stem.proud) || 0} mm proud of the M1 cut`],
     ]);
     doc.heading('Length and checks', 13);
     const L = ev.length.lengtheningMm, t = plan.lengthTarget || 0;
@@ -743,6 +858,6 @@ async function buildReport() {
   for (const s of Object.values(SOURCES)) doc.para(`• ${s}`, { size: 9 });
   return doc.build();
 }
-window.__cmc = { st, buildReport, loadPlanFile };
+window.__cmc = { st, buildReport, loadPlanFile, get viewer() { return viewer; } };
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 function jpegOf(canvas) { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.fillStyle = '#151a21'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', 0.92); }
