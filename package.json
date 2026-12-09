@@ -1,0 +1,24 @@
+{
+  "name": "cmc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "In-browser 3D planning for thumb CMC1 (trapeziometacarpal) arthroplasty from CT or X-ray: automatic segmentation, implant sizing and positioning (TOUCH, MAIA, ELiS), osteotomy, osteophyte removal, length and dynamic impingement analysis. Files are anonymised and analysed locally; nothing is uploaded.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@cornerstonejs/codec-charls": "^1.2.7",
+    "@cornerstonejs/codec-openjpeg": "^1.3.6",
+    "dicom-parser": "^1.8.21",
+    "fflate": "^0.8.3",
+    "meshoptimizer": "^1.3.0",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
