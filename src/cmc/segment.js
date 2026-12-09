@@ -27,10 +27,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** Work grid: isotropic resample of the focused bony region. */
 export function makeWorkGrid(volume, o = {}) {
-  const focusResult = focusVolume(volume, {});
+  // with a crop (the user picked the thumb on a large scan) every bone group inside it is kept
+  const focusResult = focusVolume(volume, o.crop ? { focus: false } : {});
   const sp = Math.min(Math.hypot(...volume.stepX), Math.hypot(...volume.stepY));
   const voxel = o.voxel || Math.min(0.45, Math.max(0.3, Math.round(sp * 20) / 20));
-  const work = prepareVolume(volume, { voxelSize: voxel, focusResult, maxVoxels: o.maxVoxels || SEG_DEFAULTS.maxVoxels });
+  const work = prepareVolume(volume, { voxelSize: voxel, focusResult, maxVoxels: o.maxVoxels || SEG_DEFAULTS.maxVoxels, crop: o.crop || null });
   return work;
 }
 
@@ -117,6 +118,8 @@ function refineLarge(lab, sp, near, work, o, tried = new Set()) {
     if (b.volumeMm3 < (o.refineMm3 || 6000) && !fusedRays) continue;
     const forearm = b.extents[0] > 60 && b.extents[1] > 18 && b.touchesEdge && b.extents[0] > 2.2 * b.extents[1];
     if (forearm) continue;
+    // longer than any hand piece (even two fused metacarpals) or bigger than a fused carpus: forearm, humerus, skull...
+    if (b.extents[0] > 110 || b.volumeMm3 > 60000) continue;
     const sig = `${b.label}:${Math.round(b.volumeMm3)}`;
     if (tried.has(sig)) continue;
     tried.add(sig);

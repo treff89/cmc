@@ -115,6 +115,31 @@ $('#btn-analyze').addEventListener('click', () => {
   if (kind === 'ct') { progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
 });
 
+// Large scans (both hands, whole arm, PET/CT): the user clicks the thumb base on a bone projection first.
+function showThumbPicker(m) {
+  $('#progress').hidden = true;
+  let box = $('#thumb-pick');
+  if (box) box.remove();
+  const { w, h, gray } = m.image;
+  const cv = el('canvas', { id: 'thumb-pick-canvas', width: w, height: h, title: 'Click the base of the thumb to plan' });
+  const ctx = cv.getContext('2d'), id = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) { id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = gray[i]; id.data[4 * i + 3] = 255; }
+  ctx.putImageData(id, 0, 0);
+  cv.style.maxWidth = '100%'; cv.style.maxHeight = '70vh'; cv.style.objectFit = 'contain'; cv.style.cursor = 'crosshair'; cv.style.display = 'block'; cv.style.margin = '8px auto';
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * w, y = ((e.clientY - r.top) / r.height) * h;
+    box.remove();
+    progress(0.15, 'Analysing the region around the thumb');
+    worker.postMessage({ type: 'analyze', seriesId: m.seriesId, pick: [x, y] });
+  });
+  box = el('div', { class: 'card', id: 'thumb-pick' },
+    el('h3', {}, 'Where is the thumb?'),
+    el('p', { class: 'small' }, `This scan covers ${m.extentMm.join(' × ')} mm of bone, more than a single hand or wrist. Click the base of the thumb you want to plan (the joint between the thumb metacarpal and the trapezium); a ${150} mm region around it is analysed.`),
+    cv);
+  $('#progress').before(box);
+  box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
 // ───────────────────────── worker messages ─────────────────────────
 worker.onmessage = (ev) => {
   const m = ev.data;
@@ -131,6 +156,7 @@ worker.onmessage = (ev) => {
   else if (m.type === 'trimmed') onTrimmed(m.payload);
   else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [] }; renderPanel(); requestEval(); }
   else if (m.type === 'xray') startXray(m.payload);
+  else if (m.type === 'pickThumb') showThumbPicker(m);
 };
 
 // ───────────────────────── app shell ─────────────────────────
@@ -168,9 +194,12 @@ function onAnalyzed(a) {
   st.mode = 'ct'; st.a = a; st.rom = null; st.pose = null;
   viewer.setCase(a);
   $('#case-title').textContent = a.ok ? `${a.side === 'L' ? 'Left' : a.side === 'R' ? 'Right' : ''} thumb · CT` : 'CT — bones not identified';
+  for (const b of document.querySelectorAll('.vbtn')) b.hidden = !a.ok && b.dataset.view !== 'plan';
+  $('#btn-pdf').disabled = $('#btn-json').disabled = !a.ok;
   if (!a.ok) {
-    st.pickBones = true;
-    renderPanel(); renderTools();
+    st.pickBones = true; st.plan = null; st.ev = null;
+    setView('plan'); // sizes the 3D view so the bones can be clicked
+    viewer.fitAll();
     toast(a.warnings.join(' '), 'bad');
     return;
   }
@@ -197,13 +226,7 @@ function autoDrrLandmarks(a) {
   pts.m1head = P(a.M1.head); pts.m1base = P(a.M1.base);
   if (a.anatomy && a.anatomy.stt) pts.stt = P(a.anatomy.stt);
   if (a.M2) { pts.m2base = P(a.M2.base); pts.m2head = P(a.M2.head); }
-  if (a.arch && a.arch.m2Radial && a.arch.m2Radial.length > 4 && a.M2) {
-    // arch points are in (radial, distal) mm relative to the M2 base
-    const b = P(a.M2.base), toPx = (q) => [b[0] + q[0] / d.mmPerPx, b[1] - q[1] / d.mmPerPx];
-    const r = a.arch.m2Radial, u = a.arch.m1Ulnar;
-    pts.arch1 = toPx(r[r.length - 1]); pts.arch2 = toPx(r[Math.min(2, r.length - 1)]);
-    if (u.length > 4) { pts.arch3 = toPx(u[Math.floor(u.length * 0.75)]); pts.beak = toPx(u[0]); }
-  }
+  // The M1–M2 arch points are left for the user: on a CT the thumb is not in the radiographic position.
   return pts;
 }
 
@@ -401,7 +424,7 @@ function renderLengthCard(P) {
     el('div', { class: 'toolbar' },
       el('button', { class: 'btn small', disabled: !(arch && Number.isFinite(arch.deficitMm)), onclick: () => { plan.lengthTarget = Math.max(0, Math.round(arch.deficitMm * 2) / 2); worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget }); } }, 'Use the arch as target'),
       el('button', { class: 'btn small ghost', onclick: () => setView('xray') }, 'Adjust the arch on the X-ray view')),
-    st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, 'The arch points were placed automatically on the CT-derived radiograph. The thumb is not in the standard radiographic position on a CT, so check and drag them on the X-ray view (or measure the arch on the pre-op radiograph) before using the arch as the target.') : null,
+    st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, 'For the M1–M2 arch, place its four points on the X-ray view. The thumb is not in the standard radiographic position on a CT, so the pre-op radiograph is the better place to judge the arch.') : null,
     el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (an arch broken by M1 collapse → lengthen by the deficit; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension, de Quervain).')));
 }
 
@@ -508,13 +531,14 @@ function drawCtOverlay(c, P, dpr) {
   const pts = [];
   for (let k = 0; k < 24; k++) { const ph = (k / 24) * 2 * Math.PI; for (const [r, z] of prof) pts.push(proj(add3(ev.cup.rim, add3(mul3(add3(mul3(u, Math.cos(ph)), mul3(v, Math.sin(ph))), r), mul3(a, z))))); }
   fillHull(c, pts, 'rgba(220,230,240,0.85)');
-  // stem (moves with M1: post-op translation)
+  // stem inside the pre-op M1 (this is the pre-op image); the dashed line shows where the head goes (cup centre)
   const stem = stemOf(sys, st.plan.stem.id), sp = [];
-  for (let t = 0; t <= val(stem.length); t += 1) { const sec = stemSection(stem, Math.min(t, val(stem.length) - 0.01)); for (let k = 0; k < 12; k++) { const ph = (k / 12) * 2 * Math.PI; sp.push(proj(add3(add3(ev.stem.top, sh), add3(mul3(ev.stem.axis, t), add3(mul3(ev.stem.wDir, Math.cos(ph) * sec.w / 2), mul3(ev.stem.dDir, Math.sin(ph) * sec.d / 2)))))); } }
+  for (let t = 0; t <= val(stem.length); t += 1) { const sec = stemSection(stem, Math.min(t, val(stem.length) - 0.01)); for (let k = 0; k < 12; k++) { const ph = (k / 12) * 2 * Math.PI; sp.push(proj(add3(ev.stem.top, add3(mul3(ev.stem.axis, t), add3(mul3(ev.stem.wDir, Math.cos(ph) * sec.w / 2), mul3(ev.stem.dDir, Math.sin(ph) * sec.d / 2)))))); } }
   fillHull(c, sp, 'rgba(190,200,210,0.75)');
-  const T = proj(add3(ev.stem.top, sh)), H = proj(add3(ev.neck.head, sh));
+  const T = proj(ev.stem.top), H = proj(ev.neck.head), Hp = proj(add3(ev.neck.head, sh));
   c.strokeStyle = 'rgba(230,236,242,0.95)'; c.lineWidth = 2.5 * dpr; c.beginPath(); c.moveTo(...T); c.lineTo(...H); c.stroke();
   c.beginPath(); c.arc(H[0], H[1], 3 * dpr, 0, 2 * Math.PI); c.fillStyle = '#fff'; c.fill();
+  c.beginPath(); c.moveTo(...H); c.lineTo(...Hp); c.setLineDash([3 * dpr, 3 * dpr]); c.strokeStyle = '#ffd54a'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]);
   // arch
   const x = xrPlan(st.xr.pts, st.xr.mmPerPx, { ...xrDefaults(st.plan.system) });
   if (x.arch) { const ci = x.arch.circle, cc = P(ci.c), r = ci.r * (P([1, 0])[0] - P([0, 0])[0]); c.beginPath(); c.arc(cc[0], cc[1], r, 0, 2 * Math.PI); c.setLineDash([6 * dpr, 4 * dpr]); c.strokeStyle = '#ff9bd2'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]); }
@@ -536,6 +560,7 @@ function fillHull(c, pts, color) {
 function startXray(img) {
   enterApp();
   st.mode = 'xray';
+  $('#btn-pdf').disabled = $('#btn-json').disabled = false;
   st.a = null; st.ev = null;
   const settings = { ...xrDefaults('touch') };
   const mm = img.mmPerPx ? img.mmPerPx / (img.spacingKind === 'imager' ? settings.magnification : 1) : null;

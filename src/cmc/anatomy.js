@@ -269,8 +269,19 @@ export function identifyBones(seg, opts = {}) {
     trapezium: { centre: trapC, volumeMm3: trap.volumeMm3, pts: null },
     candidates: cands.map((c) => ({ label: c.b.label, score: c.m1score, length: c.b.extents[0] })),
   };
+  // Proportions of a thumb: adult M1 ~40-55 mm and ~0.65-0.80 of M2. A first metatarsal (foot) is ~65-75 mm and about as
+  // long as the second. A user-chosen M1 is trusted (warning only).
+  const ratio = M2 ? M1.length / M2.length : null;
+  const odd = M1.length > HAND_LIMITS.m1MaxMm || (ratio != null && ratio > HAND_LIMITS.m1m2MaxRatio);
+  if (odd) {
+    const msg = `The bone taken as the thumb metacarpal is ${M1.length.toFixed(0)} mm long${ratio != null ? ` (${ratio.toFixed(2)} of the second metacarpal)` : ''}: unlike a thumb (40-55 mm, 0.65-0.80 of M2). Is this a hand CT? Click the thumb metacarpal to choose it yourself.`;
+    if (!opts.m1Label) return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
+    out.warnings.push(msg);
+  }
   return out;
 }
+
+export const HAND_LIMITS = { m1MaxMm: 62, m1m2MaxRatio: 0.92 };
 
 /** Articular surfaces and derived trapezium measures. */
 export function articularAnatomy(seg, id) {
@@ -301,7 +312,7 @@ export function articularAnatomy(seg, id) {
   const span = (dir) => { let lo = Infinity, hi = -Infinity; for (const p of tp) { const d = dot(p, dir); if (d < lo) lo = d; if (d > hi) hi = d; } return hi - lo; };
   r.trapeziumSize = { distal: span(id.frame.distal), radial: span(id.frame.radial), palmar: span(id.frame.palmar) };
   // TRAST angle (Van Royen 2024): angle between the trapezoid facet and the proximal articular surface
-  if (r.trast && r.past) r.trastAngle = 180 - angle(r.trast.n, r.past.n);
+  if (r.trast && r.past) { const t = angle(r.trast.n, r.past.n); r.trastAngle = Math.min(t, 180 - t); } // facet normals have no fixed sign: acute angle between the planes
   if (r.m2facet) r.m2facetMm = 2 * r.m2facet.radius;
   // joint space and subluxation at the CMC: gap between facing surfaces; M1 base centre offset in the facet plane
   if (r.dast && r.m1base) {
