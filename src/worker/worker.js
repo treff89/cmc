@@ -8,12 +8,14 @@
 //   {type:'trim', plan, functional}      -> {type:'trimmed', payload}            (bone to remove: auto osteophyte trim)
 //   {type:'auto', system, lengthTarget}  -> {type:'auto', plan}
 //   {type:'xray', id}                    -> {type:'xray', payload}
+//   {type:'osteotomy', ost, plan}        -> {type:'analyzed', payload (keep: true)}  (fusion takedown: move the cuts)
 // worker -> main: {type:'progress', fraction, label}, {type:'error', message}
 import { StudyLoader } from '../dicom/index.js';
 import { setWasmBinaries } from '../dicom/codecs.js';
 import charlsWasm from '@cornerstonejs/codec-charls/decodewasm';
 import openjpegWasm from '@cornerstonejs/codec-openjpeg/decodewasm';
-import { segmentHand } from '../cmc/segment.js';
+import { segmentHand, boneStats } from '../cmc/segment.js';
+import { blockFrame, defaultOsteotomy, splitFused, osteotomyFaces, metalNear, fusedBlockByMetal, tiltToPast, FUSION_RULES } from '../cmc/fusion.js';
 import { identifyBones, articularAnatomy, canalProfile, labelPoints, solidBone } from '../cmc/anatomy.js';
 import { planContext, autoPlan, evaluatePlan } from '../cmc/plan.js';
 import { SYSTEMS } from '../cmc/implants.js';
@@ -44,7 +46,11 @@ self.onmessage = async (ev) => {
   const m = ev.data;
   try {
     if (m.type === 'scan') await scan(m.files);
-    else if (m.type === 'analyze') await analyze(m.seriesId, m.ids || {}, m.pick || null);
+    else if (m.type === 'analyze') await analyze(m.seriesId, m.ids || {}, m.pick || null, m.opts || {});
+    else if (m.type === 'osteotomy') {
+      if (m.reset && S.fusion) S.fusion.ost = null; // back to the automatic cut
+      await fusionPlan({ m1: S.fusion && S.fusion.block }, 0, { ost: m.reset ? null : m.ost, plan: m.plan });
+    }
     else if (m.type === 'reidentify') await reidentify(m.ids || {});
     else if (m.type === 'evaluate') evaluate(m.plan, m.seq);
     else if (m.type === 'rom') rom(m.plan, m.functional, m.seq);
@@ -78,7 +84,8 @@ async function xray(id) {
 
 let pending = null; // { seriesId, vol, preview } while the user picks the thumb on a large scan
 
-async function analyze(seriesId, ids, pick) {
+async function analyze(seriesId, ids, pick, opts = {}) {
+  if (pick == null && pending && pending.opts) opts = pending.opts;
   const info = seriesInfo.find((s) => s.id === seriesId);
   let vol;
   if (pending && pending.seriesId === seriesId) vol = pending.vol;
@@ -94,25 +101,164 @@ async function analyze(seriesId, ids, pick) {
   } else if (!pick) {
     const preview = largeScanPreview(vol);
     if (preview) {
-      pending = { seriesId, vol, preview };
+      pending = { seriesId, vol, preview, opts };
       post({ type: 'pickThumb', seriesId, image: { w: preview.w, h: preview.h, gray: preview.gray }, extentMm: preview.extentMm });
       return;
     }
   }
   pending = null;
-  const seg = await segmentHand(vol, crop ? { crop } : {}, (f, l) => progress(0.15 + 0.6 * f, l || 'Segmenting bones'));
+  if (pick && pending && pending.opts) opts = pending.opts;
+  const segOpts = { ...(crop ? { crop } : {}), removeMetal: !!opts.removeMetal, fusion: !!opts.fusion };
+  const seg = await segmentHand(vol, segOpts, (f, l) => progress(0.15 + 0.6 * f, l || 'Segmenting bones'));
   seg.labelsOrig = seg.labels.slice();
-  S = { seg, info };
+  seg.bonesOrig = seg.bones.slice();
+  S = { seg, info, opts };
   await identifyAndPlan(ids, 0.75);
 }
 
 async function reidentify(ids) {
   S.seg.labels = S.seg.labelsOrig.slice();
+  S.seg.bones = S.seg.bonesOrig.slice();
   delete S.seg._boxes;
+  if (S.fusion) S.fusion = { ...S.fusion, block: ids.m1 || S.fusion.block, ost: ids.m1 && ids.m1 !== S.fusion.block ? null : S.fusion.ost };
   await identifyAndPlan(ids, 0);
 }
 
+/**
+ * CMC1 fusion takedown: find the fused M1 + trapezium block, split it at the osteotomy (default: the old joint line),
+ * then plan as for a native joint with the osteotomy faces as the joint surfaces. `keep` = { ost, plan } re-splits
+ * with the user's cuts and keeps their plan (the bone meshes of the two pieces are rebuilt).
+ */
+async function fusionPlan(ids, p0, keep = null) {
+  const { seg } = S;
+  progress(p0 + 0.02, keep ? 'Cutting the osteotomy' : 'Finding the fused thumb block');
+  await tick();
+  seg.labels = seg.labelsOrig.slice();
+  seg.bones = seg.bonesOrig.slice();
+  delete seg._boxes;
+  let block = ids.m1 || (S.fusion && S.fusion.block) || null;
+  if (!block) block = fusedBlockByMetal(seg); // the fusion hardware marks the block
+  if (!block) {
+    const id0 = identifyBones(seg, { fusion: true, mergeTrapezium: false });
+    block = id0.ids && id0.ids.m1;
+    if (!block) {
+      const meshes = await allMeshes(seg, null, p0);
+      post({ type: 'analyzed', payload: { ok: false, fusion: true, warnings: ['The fused thumb block was not found. Click it in the 3D view and choose "This is the fused thumb (M1 + trapezium)".', ...(id0.warnings || [])], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+      return;
+    }
+  }
+  const frame = blockFrame(seg, block);
+  if (!frame) throw new Error('The fused block is too small to plan.');
+  const def = defaultOsteotomy(frame);
+  const trapLabel = seg.bonesOrig.reduce((m, b) => Math.max(m, b.label), 0) + 1;
+  const minVox = 30 / seg.grid.voxel ** 3;
+  const cutAt = (o) => {
+    const sp = splitFused(seg.labelsOrig, seg.grid, block, trapLabel, o);
+    seg.labels = sp.labels;
+    delete seg._boxes;
+    seg.bones = boneStats(seg.labels, trapLabel, seg.grid, seg.S, minVox);
+    return { sp, id: identifyBones(seg, { m1Label: block, trapLabel, fusion: true }) };
+  };
+  let ost = keep && keep.ost ? keep.ost : (S.fusion && S.fusion.block === block && S.fusion.ost) || null;
+  if (!ost && !keep && S.opts && S.opts.ost) { ost = S.opts.ost; S.opts.ost = null; } // from a saved plan (once)
+  progress(p0 + 0.04, 'Identifying the pieces');
+  await tick();
+  let cut;
+  if (ost) cut = cutAt(ost);
+  else {
+    // first at the old joint line square to the M1 shaft, to find the PAST; then tilt the trapezium cut toward it
+    ost = { p: def.p, n: def.n, gap: 0, pastW: 0 };
+    cut = cutAt(ost);
+    const past = cut.id.ok ? articularAnatomy(seg, cut.id).past : null;
+    if (past) { ost = tiltToPast(ost, past.n, FUSION_RULES.cutPastWeight); cut = cutAt(ost); }
+  }
+  const { sp, id } = cut;
+  S.fusion = { block, trapLabel, ost, def, frame: { base: frame.base, axis: frame.axis, length: frame.length, area: frame.area }, waferVoxels: sp.wafer, waferMm3: sp.waferVoxels * seg.grid.voxel ** 3, trapMm3: sp.trapVoxels * seg.grid.voxel ** 3, m1Mm3: sp.m1Voxels * seg.grid.voxel ** 3 };
+  if (!id.ok) {
+    const meshes = await allMeshes(seg, null, p0);
+    post({ type: 'analyzed', payload: { ok: false, fusion: true, warnings: [...id.warnings, 'Check the osteotomy level, or click the fused block and choose "This is the fused thumb".'], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+    return;
+  }
+  const art = articularAnatomy(seg, id);
+  // the osteotomy faces are the joint surfaces now
+  const faces = osteotomyFaces(seg.labels, seg.grid, id.ids, ost);
+  if (faces.dast) art.dast = faces.dast;
+  if (faces.m1base) art.m1base = faces.m1base;
+  art.warnings = art.warnings.filter((w) => !/Trapezio-metacarpal articular surface/.test(w));
+  const canal = canalProfile(seg, id);
+  const ctx = planContext(seg, id, art, canal);
+  ctx.fusion = true;
+  S = { ...S, id, art, canal, ctx, thumbPts: null, thumbChain: null };
+  progress(p0 + 0.06, 'Planning the implant');
+  await tick();
+  // a moved osteotomy keeps the user's implant choices; the M1 squaring cut follows the new face
+  const plan = keep && keep.plan ? { ...keep.plan, m1Cut: autoPlan(ctx, keep.plan.system || 'touch').m1Cut } : { ...autoPlan(ctx, 'touch'), fusion: ost };
+  plan.fusion = ost;
+  const { arch, image } = apView(AP_DEFAULTS);
+  const meshes = await allMeshes(seg, id, p0 + 0.08, keep ? new Set([block, trapLabel]) : null);
+  const wafer = waferMesh();
+  const hw = hardwareMesh();
+  const transfer = [...meshes.transfer];
+  for (const m of [wafer, hw]) if (m) transfer.push(m.positions.buffer, m.indices.buffer);
+  if (image) transfer.push(image.gray.buffer);
+  post({
+    type: 'analyzed',
+    payload: {
+      ok: true, keep: !!keep, warnings: [...id.warnings, ...art.warnings], bones: boneList(seg, id), meshes: meshes.list,
+      ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
+      anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
+      plan, arch: archPayload(arch), drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
+      fusion: fusionSummary(), waferMesh: wafer, hardwareMesh: hw, metal: metalSummary(),
+    },
+  }, transfer);
+}
+
+function fusionSummary() {
+  const F = S.fusion, M1 = S.id.M1, art = S.art;
+  if (!F) return null;
+  // trapezium left under the cut, along the M1 axis: from the cut face to the far side of the trapezium piece
+  let trapH = 0;
+  const tp = labelPoints(S.seg.labels, S.seg.grid, F.trapLabel, 2);
+  for (const p of tp) trapH = Math.max(trapH, -((p[0] - F.ost.p[0]) * F.ost.n[0] + (p[1] - F.ost.p[1]) * F.ost.n[1] + (p[2] - F.ost.p[2]) * F.ost.n[2]));
+  const tFromBase = (p) => (p[0] - F.frame.base[0]) * F.frame.axis[0] + (p[1] - F.frame.base[1]) * F.frame.axis[1] + (p[2] - F.frame.base[2]) * F.frame.axis[2];
+  return {
+    block: F.block, trapLabel: F.trapLabel, ost: F.ost, def: { p: F.def.p, n: F.def.n, tMm: F.def.tMm, why: F.def.why },
+    frame: F.frame, tCutMm: tFromBase(F.ost.p), waferMm3: F.waferMm3, trapMm3: F.trapMm3, m1Mm3: F.m1Mm3,
+    trapHeightMm: trapH, m1LengthMm: M1.length, faces: { dast: !!(art.dast && art.dast.osteotomy), m1base: !!(art.m1base && art.m1base.osteotomy) },
+  };
+}
+
+/** Mesh of the wafer of fusion mass removed between the two cuts (shown as a ghost). */
+function waferMesh() {
+  const F = S.fusion;
+  if (!F || !F.waferVoxels || !F.waferVoxels.length) return null;
+  return maskMesh(F.waferVoxels, 9001);
+}
+
+/** Mesh of the metal (plates, screws), shown as hardware to remove. */
+function hardwareMesh() {
+  const core = S.seg.metalCore;
+  if (!core) return null;
+  const idx = [];
+  for (let i = 0; i < core.length; i++) if (core[i]) idx.push(i);
+  return idx.length ? maskMesh(idx, 9002) : null;
+}
+
+function maskMesh(indices, label) {
+  const g = S.seg.grid, lab = new Int32Array(g.dims[0] * g.dims[1] * g.dims[2]);
+  for (const i of indices) lab[i] = label;
+  const tmp = { labels: lab, grid: g };
+  const m = boneMesh(tmp, label, {}, { stride: 1, smooth: 3, closeVox: 0 });
+  return m ? { ...m, label } : null;
+}
+
+function metalSummary() {
+  const seg = S.seg;
+  return { voxels: seg.metalVoxels || 0, mm3: (seg.metalVoxels || 0) * seg.grid.voxel ** 3, removed: !!seg.removeMetal, haloMm3: seg.metalCut ? seg.metalCut.removed * seg.grid.voxel ** 3 : 0 };
+}
+
 async function identifyAndPlan(ids, p0) {
+  if (S.opts && S.opts.fusion) return fusionPlan(ids, p0);
   const { seg } = S;
   progress(p0 + 0.02, 'Identifying bones');
   await tick();
@@ -224,22 +370,31 @@ function boneList(seg, id) {
   return seg.bones.filter((b) => present.has(b.label)).map((b) => ({ label: b.label, volumeMm3: b.volumeMm3, extents: b.extents, centroid: b.centroid, role: role[b.label] || null }));
 }
 
-async function allMeshes(seg, id, p0) {
+async function allMeshes(seg, id, p0, only = null) {
   const list = [], transfer = [];
+  S.meshCache = S.meshCache || new Map();
   const key = id ? new Set([id.ids.m1, id.ids.trapezium, id.ids.m2, id.ids.trapezoid, id.ids.scaphoid].filter(Boolean)) : new Set();
   const present = new Set();
   for (let i = 0; i < seg.labels.length; i++) { const l = seg.labels[i]; if (l > 0) present.add(l); }
   const bones = seg.bones.filter((b) => present.has(b.label));
-  S.solids = new Map();
+  if (!only) S.solids = new Map();
   let k = 0;
   for (const b of bones) {
+    const near = key.has(b.label);
+    if (only && !only.has(b.label) && S.meshCache.has(b.label)) {
+      // unchanged bone: resend a copy of the cached surface (the transferred buffers are gone)
+      const c = S.meshCache.get(b.label), m = { ...c, positions: c.positions.slice(), indices: c.indices.slice() };
+      if (near && !S.solids.has(b.label)) S.solids.set(b.label, solidBone(seg, b.label, { closeVox: 2 }));
+      list.push(m); transfer.push(m.positions.buffer, m.indices.buffer);
+      continue;
+    }
     progress(p0 + (1 - p0) * 0.95 * (k++ / bones.length), 'Building bone surfaces');
     await tick();
-    const near = key.has(b.label);
     const solid = solidBone(seg, b.label, { closeVox: 2 });
     if (near) S.solids.set(b.label, solid);
     const m = boneMesh(seg, b.label, {}, { solid, stride: near ? 1 : 2, smooth: near ? 6 : 4 });
     if (!m) continue;
+    S.meshCache.set(b.label, { ...m, positions: m.positions.slice(), indices: m.indices.slice() });
     list.push(m); transfer.push(m.positions.buffer, m.indices.buffer);
   }
   return { list, transfer };
@@ -287,6 +442,12 @@ function evaluate(plan, seq) {
   for (const [label, ed] of E.other) add(label, ed);
   const sys = SYSTEMS[plan.system] || SYSTEMS.touch;
   const out = { ...ev, sysName: sys.name };
+  if (S.seg.metalCore) {
+    const hw = metalNear(S.seg, ev, 1.0);
+    out.hardware = hw;
+    if (hw.cupPct >= 2) out.warnings = [...out.warnings, `Old screw tracks or plate lie within 1 mm of ${hw.cupPct.toFixed(0)}% of the cup bed: once the hardware is out the cup may sit over screw holes; check the bone stock there (graft, or move the cup).`];
+    if (hw.stemPct >= 2) out.notes = [...out.notes, `Old screw tracks cross the stem's path (${hw.stemPct.toFixed(0)}% of its surface within 1 mm): expect empty tracks in the canal.`];
+  }
   post({ type: 'evaluated', seq, payload: { ev: out, meshes } }, transfer);
 }
 

@@ -21,7 +21,89 @@ export const SEG_DEFAULTS = {
   minBoneMm3: 30,
   smoothing: 0.5,
   metalHU: 2600, // voxels above this are metal (post-operative scans); kept out of bone labels
+  fusion: false, // CMC1 fusion: never split the fused thumb block lengthwise as two rays
+  removeMetal: false, // also cut the bright halo round the metal out of the bone, keeping the bone next to it (metalShell)
+  metalShellMm: 0.7, // halo width: CT blooming + partial volume round plates and screws
 };
+
+/**
+ * Metal handling. The metal itself (raw HU >= metalHU) never belongs to a bone. Plates and screws are ringed by a
+ * bright halo (blooming, partial volume, blur) that would otherwise stay attached to the bone as a crust in the shape
+ * of the plate. With removeMetal the halo is cut out, then given back where it continues real bone: a conditional
+ * dilation from the bone outside the halo, no further than the halo is wide. Bone right up to a screw thread is kept
+ * (it is surrounded by bone), while the halo of a plate lying in soft tissue is not (nothing to grow from).
+ * Returns the metal core mask (Uint8Array) and its voxel count.
+ */
+export function metalMask(work, metalHU) {
+  const hu = work.hu, N = hu.length, core = new Uint8Array(N);
+  let n = 0;
+  for (let i = 0; i < N; i++) if (hu[i] >= metalHU) { core[i] = 1; n++; }
+  return { core, n };
+}
+
+/**
+ * Fatty marrow (around -100 HU, common in older or disused metacarpals) looks like a joint space to the valley finder,
+ * so a canal can come out as a "bone" of its own. A label whose surface touches one other label over >= 85% of its
+ * faces and the background over <= 10% lies inside that bone: merge it in. (Real bones meet their neighbours across
+ * joint spaces, i.e. mostly background.) Returns the number of labels merged.
+ */
+export function mergeEnclosed(lab, dims, count) {
+  const [nx, ny, nz] = dims, plane = nx * ny, N = lab.length;
+  const faces = new Map(); // label -> Map(other -> n)
+  const bump = (a, b) => { let m = faces.get(a); if (!m) faces.set(a, (m = new Map())); m.set(b, (m.get(b) || 0) + 1); };
+  for (let i = 0; i < N; i++) {
+    const a = lab[i];
+    if (!a) continue;
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / plane) | 0;
+    if (x > 0 && lab[i - 1] !== a) bump(a, lab[i - 1]);
+    if (x < nx - 1 && lab[i + 1] !== a) bump(a, lab[i + 1]);
+    if (y > 0 && lab[i - nx] !== a) bump(a, lab[i - nx]);
+    if (y < ny - 1 && lab[i + nx] !== a) bump(a, lab[i + nx]);
+    if (z > 0 && lab[i - plane] !== a) bump(a, lab[i - plane]);
+    if (z < nz - 1 && lab[i + plane] !== a) bump(a, lab[i + plane]);
+  }
+  const into = new Map();
+  for (const [a, m] of faces) {
+    let tot = 0, best = 0, bl = 0;
+    for (const [b, n] of m) { tot += n; if (b && n > best) { best = n; bl = b; } }
+    if (tot && best / tot >= 0.85 && (m.get(0) || 0) / tot <= 0.1) into.set(a, bl);
+  }
+  if (!into.size) return 0;
+  const root = (a) => { const seen = new Set(); while (into.has(a) && !seen.has(a)) { seen.add(a); a = into.get(a); } return a; };
+  for (let i = 0; i < N; i++) if (lab[i] && into.has(lab[i])) lab[i] = root(lab[i]);
+  return into.size;
+}
+
+function cutMetalHalo(mask, core, dims, voxel, shellMm) {
+  const [nx, ny, nz] = dims, plane = nx * ny, N = nx * ny * nz;
+  const r = Math.max(1, Math.round(shellMm / voxel));
+  // halo: within r voxels (6-connected steps) of the metal
+  const halo = new Uint8Array(N);
+  let front = [];
+  for (let i = 0; i < N; i++) if (core[i]) front.push(i);
+  const nb = (v, f) => {
+    const x = v % nx, y = ((v / nx) | 0) % ny, z = (v / plane) | 0;
+    if (x > 0) f(v - 1); if (x < nx - 1) f(v + 1); if (y > 0) f(v - nx); if (y < ny - 1) f(v + nx); if (z > 0) f(v - plane); if (z < nz - 1) f(v + plane);
+  };
+  for (let s = 0; s < r; s++) {
+    const next = [];
+    for (const v of front) nb(v, (u) => { if (!core[u] && !halo[u]) { halo[u] = 1; next.push(u); } });
+    front = next;
+  }
+  // candidates: bone-bright halo voxels; take them all out, then give back what continues the bone outside the halo
+  const cand = new Uint8Array(N);
+  let removed = 0;
+  for (let i = 0; i < N; i++) if (halo[i] && mask[i]) { cand[i] = 1; mask[i] = 0; removed++; }
+  front = [];
+  for (let i = 0; i < N; i++) if (cand[i]) { let touches = false; nb(i, (u) => { if (mask[u] && !halo[u]) touches = true; }); if (touches) front.push(i); }
+  let back = 0;
+  for (let s = 0; s < r && front.length; s++) {
+    const next = [];
+    for (const v of front) { if (!cand[v]) continue; cand[v] = 0; mask[v] = 1; back++; nb(v, (u) => { if (cand[u]) next.push(u); }); }
+    front = next;
+  }
+  return { removed: removed - back, kept: back, shellVox: r };
+}
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -53,12 +135,11 @@ export async function segmentHand(volume, opts = {}, onProgress = () => {}) {
   const sigma = Math.max(0.05, Math.min(1, an.smoothing ?? o.smoothing));
   const S = gaussianBlurInt16(work.hu, dims, sigma);
   const mask = new Uint8Array(N);
-  let metal = 0;
-  for (let i = 0; i < N; i++) {
-    const v = S[i];
-    if (v >= thr && work.hu[i] < o.metalHU) mask[i] = 1;
-    if (work.hu[i] >= o.metalHU) metal++;
-  }
+  const mm = metalMask(work, o.metalHU);
+  const metal = mm.n;
+  for (let i = 0; i < N; i++) if (S[i] >= thr && !mm.core[i]) mask[i] = 1;
+  let metalCut = null;
+  if (o.removeMetal && metal) metalCut = cutMetalHalo(mask, mm.core, dims, work.voxel, o.metalShellMm);
   onProgress(0.2, 'Finding bones');
   await tick();
   const cc = labelComponents(mask, dims, S, thr + 100);
@@ -97,10 +178,11 @@ export async function segmentHand(volume, opts = {}, onProgress = () => {}) {
     const tried = new Set();
     for (let round = 0; round < 3; round++) { const k = refineLarge(lab, sp, nearM, work, o, tried); sp.refined += k; if (!k) break; }
   }
+  sp.marrowMerged = mergeEnclosed(lab, dims, sp.count);
   onProgress(0.7, 'Measuring bones');
   await tick();
   const bones = boneStats(lab, sp.count, work, S, minVox);
-  return { grid: work, S, labels: lab, thr, bones, metalVoxels: metal, split: sp, cut, near };
+  return { grid: work, S, labels: lab, thr, bones, metalVoxels: metal, metalCore: metal ? mm.core : null, metalCut, removeMetal: !!o.removeMetal, split: sp, cut, near };
 }
 
 /**
@@ -127,7 +209,7 @@ function refineLarge(lab, sp, near, work, o, tried = new Set()) {
     for (let i = 0; i < N; i++) if (lab[i] === b.label) mask[i] = 1;
     const r = separateBones(mask, near, work.dims, work.voxel, { persistMm: 0.8, nearShare: 0.12, tubeNearShare: 0.6, minBoneMm3: 300, debugContacts: !!o.debugRefine, ...(o.refine || {}) });
     if (o.debugRefine) (sp.refineDebug = sp.refineDebug || []).push(r.contacts);
-    if (r.count < 2 && fusedRays) {
+    if (r.count < 2 && fusedRays && !o.fusion) { // fusion mode: the fused thumb ray is one block on purpose
       const kl = splitTwoRods(mask, work);
       if (kl) { let next = sp.count; for (let i = 0; i < N; i++) if (kl[i] === 2) lab[i] = next + 1; sp.count = next + 1; refined++; sp.rodSplits = (sp.rodSplits || 0) + 1; }
       continue;

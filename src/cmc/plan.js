@@ -28,6 +28,9 @@ export const PLAN_RULES = {
   maxRUdeg: 20, // Brauns 2019: radial/ulnar inclination beyond 20° destabilises
   lengthenWarnMm: 2, // lengthening beyond this (or beyond the arch deficit + this) is flagged (Decroix: de Quervain)
   m1CutBeyondFacetMm: 2.0, // default M1 resection: this far distal to the centre of the M1 base articular surface
+  m1CutBeyondOsteotomyMm: 0.5, // fusion takedown: the M1 face is already a saw cut; only square it to the M1 axis
+  cupAimPerDeg: 0.5, // score per degree away from the aim (vs 3 per % of cup outside the bone, 1 per % thin wall)
+  cupPastWeight: 0.8, // cup aim: 80% the PAST normal, 20% the distal-surface normal (surgeon: cup close to parallel with the PAST)
   cupProudMm: { conical: 1.0, spherical: 0.5, hemispherical: 0.5 }, // default height of the cup rim above the trapezial cut (surgeon's habit)
 };
 
@@ -42,7 +45,7 @@ export function planContext(seg, id, art, canal) {
   const radialU = unit(perpTo(f.radial, nRef));
   const dorsalU = unit(cross(nRef, radialU)); // completes (radial, dorsal, nRef); check against palmar below
   const dU = dot(dorsalU, f.palmar) > 0 ? mul(dorsalU, -1) : dorsalU;
-  const solid = { trapezium: solidBone(seg, id.ids.trapezium), m1: solidBone(seg, id.ids.m1) };
+  const solid = { trapezium: solidBone(seg, id.ids.trapezium), m1: solidBone(seg, id.ids.m1, { tubeMm: 2 }) }; // tubeMm: canal of a hollow-labelled M1
   return { seg, id, art, canal, S, solid, frame: f, nRef, radialU, dorsalU: dU, pastFound: !!art.past };
 }
 
@@ -60,7 +63,13 @@ export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {})
   // within the Brauns limits relative to the PAST (no dorsal inclination, radial/ulnar ±20°) when the PAST is credible
   Object.assign(plan.cup, optimiseCup(ctx, sys, plan.cup.id));
   // M1 resection: just distal to the M1 base articular surface
-  if (ctx.art.m1base) {
+  if (ctx.fusion && ctx.art.m1base) {
+    // the osteotomy face is the M1 base: square it to the M1 axis just past its proximal-most point
+    let tMax = 0;
+    for (const p of ctx.art.m1base.pts || [ctx.art.m1base.c]) tMax = Math.max(tMax, dot(sub(p, ctx.id.M1.base), ctx.id.M1.axis));
+    plan.m1Cut.t = round1(clamp(tMax + PLAN_RULES.m1CutBeyondOsteotomyMm, 0.5, 12));
+    plan.beak = { on: false }; // no volar beak after a fusion: the base was cut flat
+  } else if (ctx.art.m1base) {
     const tf = dot(sub(ctx.art.m1base.c, ctx.id.M1.base), ctx.id.M1.axis);
     plan.m1Cut.t = round1(clamp(tf + PLAN_RULES.m1CutBeyondFacetMm, 3, 9));
   } else plan.m1Cut.t = sys.defaults.resectionMm;
@@ -87,15 +96,19 @@ export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {})
 /** Search cup inclination, depth and shift for bone cover, closeness to the DAST normal and the Brauns limits. */
 export function optimiseCup(ctx, sys, cupId) {
   const cup = cupOf(sys, cupId);
-  const a0 = ctx.art.dast ? unit(ctx.art.dast.n) : ctx.nRef;
+  const aD = ctx.art.dast ? unit(ctx.art.dast.n) : ctx.nRef;
+  const brauns = ctx.pastFound && angle(aD, ctx.nRef) < 45;
+  // aim: the cup face close to parallel with the scaphotrapezial surface (PAST) when it was found, pulled a little
+  // toward the distal surface normal; bone cover decides how far it may lean
+  const w = brauns ? PLAN_RULES.cupPastWeight : 0;
+  const a0 = unit(add(mul(ctx.nRef, w), mul(aD, 1 - w)));
   const inc0 = incOf(ctx, a0);
-  const brauns = ctx.pastFound && angle(a0, ctx.nRef) < 45;
   let best = null;
   const score = (c) => {
     const g = cupGeometry(ctx, sys, cup, c);
     const cv = cupCover(ctx, g);
     const dev = angle(g.axis, a0);
-    let sc = 3 * cv.outsidePct + cv.thinPct + 0.25 * dev + 2 * Math.hypot(c.shiftR, c.shiftP) + 1.5 * c.depth;
+    let sc = 3 * cv.outsidePct + cv.thinPct + PLAN_RULES.cupAimPerDeg * dev + 2 * Math.hypot(c.shiftR, c.shiftP) + 1.5 * c.depth;
     if (brauns) sc += 2 * Math.max(0, c.incDP) + 2 * Math.max(0, Math.abs(c.incRU) - PLAN_RULES.maxRUdeg);
     return { sc, cv };
   };
@@ -133,7 +146,11 @@ function cupGeometry(ctx, sys, cup, c) {
 
 /** Fill ratio of every stem size at resection level tCut (max over levels of stem/canal width and depth). */
 export function stemFits(ctx, sys, tCut) {
-  const secs = ctx.canal.sections.filter((s) => s.ok);
+  // a section much narrower than the bone's median is a failed reading (the section left the bone), not a canal
+  const ok0 = ctx.canal.sections.filter((s) => s.ok && s.outer);
+  const med = (k) => { const v = ok0.map((s) => s.outer[k]).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; };
+  const mw = med('w'), md = med('d');
+  const secs = ok0.filter((s) => s.outer.w >= 0.5 * mw && s.outer.d >= 0.5 * md);
   const at = (t) => {
     let a = null, b = null;
     for (const s of secs) { if (s.t <= t) a = s; if (s.t >= t && !b) b = s; }

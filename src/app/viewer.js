@@ -34,7 +34,9 @@ export class PlanViewer {
     this.scene.add(this.key.target);
     this.controls = null;
     this._controlsFor(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 300);
-    this.boneOpacity = 0.35; // see-through by default: the implant is visible against the cortices
+    this.boneOpacity = 0.5; // see-through by default: the implant is visible against the cortices
+    this.isolate = null; // 'cup' hides the metacarpal side; 'stem' / 'neck' hide the trapezium side and part the joint
+    this._m1Anim = null;
     this.gizmo = new THREE.Group();
     this.gizmo.matrixAutoUpdate = false;
     this._giz = null; // { spec, inner, picks, drag }
@@ -70,6 +72,7 @@ export class PlanViewer {
     const loop = () => {
       requestAnimationFrame(loop);
       const moved = this.controls ? this.controls.update() : false;
+      this._stepM1Anim();
       if (moved || this.needsRender) { this.needsRender = false; this.render(); }
     };
     requestAnimationFrame(loop);
@@ -111,6 +114,7 @@ export class PlanViewer {
   }
 
   clear() {
+    this.setFusion(null);
     for (const o of [this.m1Group, this.fixedImplant, this.overlay]) dispose(o, true);
     for (const b of this.bones.values()) { this.root.remove(b.mesh); b.mesh.geometry.dispose(); if (b.ghost) { this.root.remove(b.ghost); } }
     this.bones.clear();
@@ -118,7 +122,7 @@ export class PlanViewer {
   }
 
   /** a: analysis payload from the worker. */
-  setCase(a) {
+  setCase(a, { keepCamera = false } = {}) {
     this.clear();
     this.case = a;
     const roles = {};
@@ -135,7 +139,7 @@ export class PlanViewer {
       if (this.thumb.has(m.label)) this.m1Group.add(mesh); else this.root.add(mesh);
     }
     this.setBoneOpacity(this.boneOpacity);
-    this.frameView();
+    if (!keepCamera) this.frameView();
   }
 
   /** Point the camera from the palmar side with distal up, framing M1 and the trapezium. */
@@ -174,7 +178,9 @@ export class PlanViewer {
     const rc = new THREE.Raycaster();
     rc.setFromCamera(ndc, this.camera);
     const groups = [...this.fixedImplant.children, ...this.m1Group.children.filter((c) => c.userData && c.userData.kind === 'stem')].filter((g) => g.visible);
-    const h = rc.intersectObjects(groups, true)[0];
+    let h = rc.intersectObjects(groups, true)[0];
+    // the osteotomy plane only when no component is under the cursor (it is large and see-through)
+    if (!h && this.ostGroup && this.ostGroup.visible) h = rc.intersectObjects(this.ostGroup.children, true)[0];
     if (!h) return null;
     // the bone in front hides the implant unless the bones are see-through
     if (this.boneOpacity >= 0.999) {
@@ -240,7 +246,7 @@ export class PlanViewer {
   _gizSync() {
     const G = this._giz;
     if (!G) return;
-    this.m1Group.updateMatrix();
+    // the M1 group is positioned through its matrix (setM1Matrix): never updateMatrix() it here
     if (G.spec.followM1) this.gizmo.matrix.copy(this.m1Group.matrix); else this.gizmo.matrix.identity();
     this.gizmo.matrixWorldNeedsUpdate = true;
     const P = v3(G.spec.pivot);
@@ -365,7 +371,7 @@ export class PlanViewer {
   _gizPreviewTargets() {
     const G = this._giz, out = [];
     const stem = this.m1Group.children.find((c) => c.userData && c.userData.kind === 'stem');
-    const objs = G.kind === 'cup' ? this.fixedImplant.children : G.kind === 'neck' ? (stem ? stem.children.filter((c) => c.userData && c.userData.part === 'neck') : []) : stem ? [stem] : [];
+    const objs = G.kind === 'osteotomy' ? (this.ostGroup ? this.ostGroup.children : []) : G.kind === 'cup' ? this.fixedImplant.children : G.kind === 'neck' ? (stem ? stem.children.filter((c) => c.userData && c.userData.part === 'neck') : []) : stem ? [stem] : [];
     for (const o of objs) { o.updateMatrix(); o.matrixAutoUpdate = false; out.push({ obj: o, orig: o.matrix.clone() }); }
     G.preview = out;
   }
@@ -402,31 +408,121 @@ export class PlanViewer {
   }
 
   setMode(mode) { this.mode = mode; this.applyMode(); }
+
+  /**
+   * CMC1 fusion takedown: a = analysis payload with .fusion { ost: { p, n, gap } }, .waferMesh (fusion mass removed
+   * between the cuts, shown as a ghost) and .hardwareMesh (plates/screws). null removes them.
+   */
+  setFusion(a) {
+    for (const o of [this.ostGroup, this.hardware, ...(this.extraGhosts || [])]) if (o) { if (o.parent) o.parent.remove(o); dispose(o, true); }
+    this.ostGroup = null; this.hardware = null; this.extraGhosts = [];
+    const f = a && a.fusion;
+    if (f && f.ost) {
+      const g = new THREE.Group();
+      g.userData = { kind: 'osteotomy' };
+      const z = new THREE.Vector3(0, 0, 1);
+      const disc = (p, n, r) => {
+        const m = new THREE.Mesh(new THREE.CircleGeometry(r, 56), new THREE.MeshBasicMaterial({ color: 0x4dd0e1, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+        const pts = [];
+        for (let i = 0; i < 64; i++) pts.push(new THREE.Vector3(Math.cos((i / 64) * 2 * Math.PI) * r, Math.sin((i / 64) * 2 * Math.PI) * r, 0));
+        m.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x4dd0e1 })));
+        m.position.set(p[0], p[1], p[2]);
+        m.quaternion.setFromUnitVectors(z, new THREE.Vector3(n[0], n[1], n[2]).normalize());
+        m.renderOrder = 4;
+        return m;
+      };
+      const { p, n } = f.ost, gap = f.ost.gap || 0;
+      g.add(disc(p, n, 14));
+      if (gap > 0.05) g.add(disc([p[0] + n[0] * gap, p[1] + n[1] * gap, p[2] + n[2] * gap], n, 14));
+      this.root.add(g);
+      this.ostGroup = g;
+    }
+    if (a && a.waferMesh) {
+      const m = new THREE.Mesh(geometry(a.waferMesh), new THREE.MeshBasicMaterial({ color: 0xff8a65, transparent: true, opacity: 0.28, depthWrite: false }));
+      m.userData = { ghost: true };
+      this.root.add(m);
+      this.extraGhosts = [m];
+    }
+    if (a && a.hardwareMesh) {
+      const m = new THREE.Mesh(geometry(a.hardwareMesh), new THREE.MeshStandardMaterial({ color: 0x9fb8d0, emissive: 0x2a4a66, metalness: 0.5, roughness: 0.3 }));
+      m.renderOrder = 2;
+      m.userData = { hardware: true };
+      this.root.add(m);
+      this.hardware = m;
+    }
+    this.applyMode();
+  }
+  setShowHardware(on) { this.showHardware = on; this.applyMode(); }
   setGhost(on) { this.ghost = on; this.applyMode(); }
 
-  applyMode() {
+  /**
+   * Show one side of the joint while a component is being adjusted: the cup alone with the trapezium (metacarpal side
+   * hidden), or the stem/neck with the metacarpal moved apart to its pre-op place (trapezium side hidden). null shows
+   * everything and reduces the joint again.
+   */
+  setIsolate(kind) {
+    const k = kind || null;
+    if (k === this.isolate) return;
+    this.isolate = k;
+    this.applyMode(true);
+  }
+
+  applyMode(animate = false) {
     const pre = this.mode === 'preop';
+    const iso = pre ? null : this.isolate, hideTrap = iso === 'stem' || iso === 'neck';
+    // placing a fusion osteotomy: on the pre-op (fused) bones, with the hardware, implants hidden
+    const preLike = pre || iso === 'osteotomy';
     for (const b of this.bones.values()) {
-      b.mesh.geometry = !pre && b.resectedGeo ? b.resectedGeo : b.origGeo;
-      if (b.ghost) b.ghost.visible = !pre && this.ghost;
-      b.mesh.visible = true;
+      b.mesh.geometry = !preLike && b.resectedGeo ? b.resectedGeo : b.origGeo;
+      const show = !(hideTrap && b.role === 'trapezium');
+      if (b.ghost) b.ghost.visible = !preLike && this.ghost && show;
+      b.mesh.visible = show;
     }
-    this.fixedImplant.visible = !pre;
-    for (const c of this.m1Group.children) if (c.userData && c.userData.kind === 'stem') c.visible = !pre;
-    if (pre || !this.ev) this.setM1Matrix(null);
-    else this.setM1Matrix(this.poseMatrix || null, true);
+    for (const o of this.extraGhosts || []) o.visible = !pre && this.ghost && !hideTrap;
+    if (this.hardware) this.hardware.visible = this.showHardware !== false && preLike;
+    if (this.ostGroup) this.ostGroup.visible = this.mode !== 'motion' && (iso == null || iso === 'osteotomy');
+    this.fixedImplant.visible = !preLike && !hideTrap;
+    this.m1Group.visible = iso !== 'cup';
+    for (const c of this.m1Group.children) if (c.userData && c.userData.kind === 'stem') c.visible = !preLike;
+    if (preLike || !this.ev || hideTrap) this.setM1Matrix(null, true, animate, true);
+    else this.setM1Matrix(this.poseMatrix || null, true, animate);
     this.requestRender();
+  }
+
+  /** Move the M1 group smoothly to matrix M (the joint parting or reducing). */
+  _animateM1To(M, ms = 450) {
+    const g = this.m1Group;
+    const from = { p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3() };
+    const to = { p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3() };
+    g.matrix.decompose(from.p, from.q, from.s); M.decompose(to.p, to.q, to.s);
+    this._m1Anim = { from, to, t0: performance.now(), ms };
+    this.requestRender();
+  }
+
+  _stepM1Anim() {
+    const A = this._m1Anim;
+    if (!A) return;
+    const u = Math.min(1, (performance.now() - A.t0) / A.ms), e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+    const p = A.from.p.clone().lerp(A.to.p, e), q = A.from.q.clone().slerp(A.to.q, e);
+    this.m1Group.matrix.compose(p, q, new THREE.Vector3(1, 1, 1));
+    this.m1Group.matrixWorldNeedsUpdate = true;
+    if (u >= 1) this._m1Anim = null;
+    this.needsRender = true;
   }
 
   /**
    * Thumb pose: rotation R (3x3 row-major, about the cup centre) after the post-operative translation.
    * R = null -> post-operative pose as scanned.
    */
-  setM1Matrix(R, keep = false) {
+  setM1Matrix(R, keep = false, animate = false, preop = false) {
     if (!keep) this.poseMatrix = R;
     const g = this.m1Group;
     g.matrixAutoUpdate = false;
-    if (this.mode === 'preop' || !this.ev) { g.matrix.identity(); this.requestRender(); return; }
+    if (!preop && !keep && (this.isolate === 'stem' || this.isolate === 'neck' || this.isolate === 'osteotomy')) return; // parted for adjustment: stay apart
+    if (preop || this.mode === 'preop' || !this.ev) {
+      if (animate) this._animateM1To(new THREE.Matrix4()); else { this._m1Anim = null; g.matrix.identity(); }
+      this.requestRender(); return;
+    }
     const s = this.ev.post.translate, C = this.ev.post.centre;
     const T = new THREE.Matrix4().makeTranslation(s[0], s[1], s[2]);
     let M = T;
@@ -436,6 +532,8 @@ export class PlanViewer {
       const fromC = new THREE.Matrix4().makeTranslation(-C[0], -C[1], -C[2]);
       M = toC.multiply(Rm).multiply(fromC).multiply(T);
     }
+    if (animate) { this._animateM1To(M); return; }
+    this._m1Anim = null;
     g.matrix.copy(M);
     g.matrixWorldNeedsUpdate = true;
     this.requestRender();

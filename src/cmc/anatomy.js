@@ -97,7 +97,7 @@ function bboxOfLabel(labels, dims, l) {
 }
 
 /** Long-bone description: axis through the shaft, base/head ends. `toward` = point the base should face. */
-export function longBone(pts, toward = null) {
+export function longBone(pts, toward = null, { iter = 1, from = 0.25, to = 0.75 } = {}) {
   const p = pca3(pts);
   let a = unit(p.vecs[0]);
   let lo = Infinity, hi = -Infinity;
@@ -105,13 +105,17 @@ export function longBone(pts, toward = null) {
   let endA = add(p.c, mul(a, hi)), endB = add(p.c, mul(a, lo));
   if (toward && dist(endB, toward) > dist(endA, toward)) { a = mul(a, -1); [endA, endB] = [endB, endA]; [lo, hi] = [-hi, -lo]; }
   // shaft axis: PCA of the middle 50% (excludes base and head flare)
-  const L = hi - lo;
-  const mid = pts.filter((q) => { const d = dot(sub(q, p.c), a); return d > lo + 0.25 * L && d < hi - 0.25 * L; });
+  // (iter > 1: repeat along the refined axis, for a bone whose base carries a large mass, e.g. a fused M1)
   let axis = a, c = p.c;
-  if (mid.length > 50) {
+  for (let it = 0; it < iter; it++) {
+    let l0 = Infinity, h0 = -Infinity;
+    for (const q of pts) { const d = dot(sub(q, c), axis); if (d < l0) l0 = d; if (d > h0) h0 = d; }
+    const L = h0 - l0;
+    const mid = pts.filter((q) => { const d = dot(sub(q, c), axis); return d > l0 + from * L && d < l0 + to * L; });
+    if (mid.length <= 50) break;
     const m = pca3(mid);
-    axis = unit(m.vecs[0]);
-    if (dot(axis, a) < 0) axis = mul(axis, -1);
+    const ax2 = unit(m.vecs[0]);
+    axis = dot(ax2, axis) < 0 ? mul(ax2, -1) : ax2;
     c = m.c;
   }
   // recompute ends along the shaft axis; base = most proximal point (B end, along -axis)
@@ -140,7 +144,7 @@ export function identifyBones(seg, opts = {}) {
   for (const b of bones) {
     if (!b.long) continue;
     const L = b.extents[0];
-    if (L < 28 || L > 85 || b.extents[1] > 24) continue;
+    if (L < 28 || L > 85 || b.extents[1] > (opts.fusion ? 32 : 24)) continue; // a fused M1 + trapezium block is wider
     const ends = [add(b.centroid, mul(b.axes[0], L / 2)), add(b.centroid, mul(b.axes[0], -L / 2))];
     const ps = partners(b.label).filter((p) => p.n >= 15);
     let carpalEnd = -1, carpalN = 0;
@@ -155,6 +159,18 @@ export function identifyBones(seg, opts = {}) {
     // a metacarpal head meets a phalanx (or nothing, if the scan stops); carpal bones have carpals all round
     if (compactEnds[1 - carpalEnd] > 0.35 * compactEnds[carpalEnd]) continue;
     cands.push({ b, base0: ends[carpalEnd], head0: ends[1 - carpalEnd], carpalN, distalLong: longEnds[1 - carpalEnd] });
+  }
+  // after a fusion takedown the M1 piece may no longer touch a carpal bone (a wafer was removed): take it as given
+  // (and its base is the end nearest the trapezium piece, whatever else touches it)
+  if (opts.m1Label && opts.trapLabel) {
+    const b = byLabel.get(opts.m1Label), t = byLabel.get(opts.trapLabel);
+    const k = cands.findIndex((c) => c.b.label === opts.m1Label);
+    if (k >= 0) cands.splice(k, 1);
+    if (b && t) {
+      const L = b.extents[0], ends = [add(b.centroid, mul(b.axes[0], L / 2)), add(b.centroid, mul(b.axes[0], -L / 2))];
+      const e = dist(ends[0], t.centroid) < dist(ends[1], t.centroid) ? 0 : 1;
+      cands.push({ b, base0: ends[e], head0: ends[1 - e], carpalN: 0, distalLong: 0 });
+    }
   }
   if (!cands.length) return { ok: false, warnings: ['No metacarpal found next to a carpal bone. Is this a hand/wrist CT that includes the thumb base?'], contacts };
   for (const c of cands) c.dir = unit(sub(c.head0, c.base0));
@@ -177,15 +193,15 @@ export function identifyBones(seg, opts = {}) {
     }
   }
   const m1Pts = labelPoints(labels, grid, m1.b.label);
-  const M1 = longBone(m1Pts, m1.base0);
+  const M1 = longBone(m1Pts, m1.base0, opts.trapLabel ? { iter: 3, from: 0.35, to: 0.85 } : {});
   // trapezium: compact bone with the largest contact near the M1 base
   const tps = partners(m1.b.label).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && !p.o.long && dist(p.at, M1.base) < 0.45 * M1.length + 6);
   tps.sort((a, b) => b.n - a.n);
-  const trap = tps[0] ? tps[0].o : null;
+  const trap = opts.trapLabel ? byLabel.get(opts.trapLabel) || null : tps[0] ? tps[0].o : null;
   if (!trap) return { ok: false, warnings: [...warnings, 'No trapezium found at the base of the thumb metacarpal.'], contacts, ids: { m1: m1.b.label } };
   // over-split trapezium: another compact piece also seated on the M1 base, in broad contact with the first
   const merged = [];
-  if (opts.mergeTrapezium !== false) {
+  if (opts.mergeTrapezium !== false && !opts.trapLabel) {
     for (const p of tps.slice(1)) {
       if (p.n < 0.3 * tps[0].n || !p.o.compact) continue;
       const lo = Math.min(p.other, trap.label), hi = Math.max(p.other, trap.label);
@@ -357,6 +373,8 @@ export function sampler(seg) {
  * dorso-palmar (`dDir`, palmar positive) axes, and the canal centre. The canal is the low-density core of the section:
  * bone pixels below `cortHU` connected to the centre.
  */
+const METAL_HU = 2600; // as segment.js metalHU
+
 export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } = {}) {
   const S = sampler(seg), m1 = id.ids.m1, ax = id.M1.axis;
   // bone frame from the mid-shaft section: wide axis = radio-ulnar
@@ -394,13 +412,32 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
   let cen = [0, 0];
   for (let t = 0; t <= Math.min(to, L - 3); t += step) {
     const c = add(add(id.M1.base, mul(ax, t)), add(mul(wDir, cen[0]), mul(dDir, cen[1])));
-    const bone = new Uint8Array(n * n), soft = new Uint8Array(n * n);
+    const bone = new Uint8Array(n * n), soft = new Uint8Array(n * n), hu = new Float32Array(n * n);
+    let metal = 0;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const p = add(c, add(mul(wDir, -R + i * res), mul(dDir, -R + j * res)));
+      if (Math.hypot(-R + i * res - cen[0], -R + j * res - cen[1]) < 5 && S.hu(p) >= METAL_HU) metal++;
       if (S.label(p) !== m1) continue;
       bone[i + n * j] = 1;
-      if (S.hu(p) < cortHU) soft[i + n * j] = 1;
+      hu[i + n * j] = S.hu(p);
     }
+    // marrow the segmentation left out (a hollow cortical tube, e.g. a sclerotic or disused metacarpal): fill the
+    // holes of the section so the canal is the whole space inside the cortex
+    {
+      const out = new Uint8Array(n * n), st = [];
+      for (let k = 0; k < n; k++) for (const q of [k, k + n * (n - 1), n * k, n - 1 + n * k]) if (!bone[q] && !out[q]) { out[q] = 1; st.push(q); }
+      while (st.length) {
+        const q = st.pop(), qi = q % n, qj = (q / n) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const a = qi + di, b2 = qj + dj;
+          if (a < 0 || b2 < 0 || a >= n || b2 >= n) continue;
+          const r = a + n * b2;
+          if (!bone[r] && !out[r]) { out[r] = 1; st.push(r); }
+        }
+      }
+      for (let q = 0; q < n * n; q++) if (!bone[q] && !out[q]) { bone[q] = 1; hu[q] = -1000; }
+    }
+    for (let q = 0; q < n * n; q++) if (bone[q] && hu[q] < cortHU) soft[q] = 1;
     // outer: component of bone at the centre; canal: soft region connected to the centre-most soft pixel
     const comp = (mask) => {
       const h = n >> 1;
@@ -437,8 +474,17 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
     const canal = cm && cm.area < 0.9 * o.area ? cm : null;
     // centre: of the outer bone; canalCentre: midway between the endosteal walls (where a centred stem sits)
     const canalCentre = canal ? add(c, add(mul(wDir, canal.mid[0]), mul(dDir, canal.mid[1]))) : null;
-    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))), canalCentre });
+    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))), canalCentre, metal: metal >= 4 });
     cen = [cen[0] + o.c[0], cen[1] + o.c[1]];
+  }
+  // a screw across the canal (post-fixation scans) narrows the measured canal where the track will be empty once the
+  // hardware is out: such sections take the canal of the nearest section free of metal
+  const clean = out.filter((x) => x.ok && !x.metal && x.canal);
+  for (const x of out) {
+    if (!x.ok || !x.metal || !clean.length) continue;
+    let b = clean[0];
+    for (const q of clean) if (Math.abs(q.t - x.t) < Math.abs(b.t - x.t)) b = q;
+    if (Math.abs(b.t - x.t) <= 6) { x.canalMeasured = x.canal; x.canal = b.canal && { ...b.canal }; }
   }
   return { wDir, dDir, cortHU, cortPeak, cancel, sections: out };
 }
@@ -467,7 +513,7 @@ export function labelBoxes(seg) {
   return m;
 }
 
-export function solidBone(seg, label, { marginVox = 6, closeVox = 3 } = {}) {
+export function solidBone(seg, label, { marginVox = 6, closeVox = 3, tubeMm = 0 } = {}) {
   const { labels, grid } = seg;
   const [nx, ny, nz] = grid.dims, plane = nx * ny;
   const bb = labelBoxes(seg).get(label);
@@ -520,6 +566,38 @@ export function solidBone(seg, label, { marginVox = 6, closeVox = 3 } = {}) {
     if (z < cz - 1 && !m[v + cp] && !reach[v + cp]) { reach[v + cp] = 1; st.push(v + cp); }
   }
   for (let v = 0; v < n; v++) if (!reach[v]) m[v] = 1;
+  // tubeMm (long bones only): a hollow tube open at an end (a metacarpal cut across, or a canal the segmentation left
+  // out) has no closed cavity, and a thin cortex has gaps. Close the shell by tubeMm, then fill the holes enclosed
+  // within single slices along each grid axis; only those holes (the canal) are added, not the closing itself.
+  if (tubeMm > 0) {
+    const rc = Math.max(1, Math.round(tubeMm / grid.voxel));
+    let mc = m;
+    for (let a = 0; a < 3; a++) mc = pass(mc, a, rc, true);
+    for (let a = 0; a < 3; a++) mc = pass(mc, a, rc, false);
+    const add2 = new Uint8Array(n);
+    for (let ax = 0; ax < 3; ax++) {
+      const dimsA = [cx, cy, cz], strides = [1, cx, cp];
+      const u = (ax + 1) % 3, w = (ax + 2) % 3, nu = dimsA[u], nw = dimsA[w], su = strides[u], sw = strides[w];
+      const out = new Uint8Array(nu * nw), stk = [];
+      for (let s = 0; s < dimsA[ax]; s++) {
+        const base = s * strides[ax];
+        out.fill(0);
+        const push = (a, b) => { const q = a + nu * b; if (!out[q] && !mc[base + a * su + b * sw]) { out[q] = 1; stk.push(q); } };
+        for (let a = 0; a < nu; a++) { push(a, 0); push(a, nw - 1); }
+        for (let b = 0; b < nw; b++) { push(0, b); push(nu - 1, b); }
+        while (stk.length) {
+          const q = stk.pop(), a = q % nu, b = (q / nu) | 0;
+          if (a > 0) push(a - 1, b); if (a < nu - 1) push(a + 1, b); if (b > 0) push(a, b - 1); if (b < nw - 1) push(a, b + 1);
+        }
+        for (let b = 0; b < nw; b++) for (let a = 0; a < nu; a++) if (!out[a + nu * b]) { const v = base + a * su + b * sw; if (!mc[v]) add2[v] = 1; }
+      }
+    }
+    for (let v = 0; v < n; v++) if (add2[v]) {
+      // never into a neighbouring bone
+      const x = v % cx, y = ((v / cx) | 0) % cy, z = (v / cp) | 0, l = labels[x + x0 + nx * (y + y0) + plane * (z + z0)];
+      if (!(l > 0 && l !== label)) m[v] = 1;
+    }
+  }
   const inside = (p) => {
     const [fi, fj, fk] = worldToIndex(grid, p);
     const i = Math.round(fi) - x0, j = Math.round(fj) - y0, k = Math.round(fk) - z0;

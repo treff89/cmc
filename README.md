@@ -15,7 +15,7 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
 1. **Segmentation.** Bones are separated automatically (valley detection plus a watershed with shape-aware merging and splitting). The tool then identifies M1, the trapezium, M2, M3, the trapezoid and the scaphoid, and the side. *Fix bones* lets you re-assign M1 or trapezium pieces by clicking.
 2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile (cortical inner width every 1 mm).
 3. **Automatic plan (TOUCH defaults).**
-   - Cup: 9 mm conical, centred in the trapezium, oriented per Brauns 2019. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
+   - Cup: 9 mm conical, centred in the trapezium. It is aimed close to parallel with the proximal (scaphotrapezial) articular surface: 80% the PAST normal, 20% the distal surface normal, within the Brauns 2019 limits. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
    - Stem: the largest size that fills ≤ 94% of the canal (width and depth), seated flush with the M1 cut. Its axis is fitted to the canal centreline (midway between the endosteal walls) over the stem's length, not to the whole-bone axis, so it sits centred in the canal.
    - Neck: 15° offset, with its length chosen for the length target.
    - Resection: the M1 base cut perpendicular to its axis, plus a volar beak cut.
@@ -63,6 +63,22 @@ Both are generated locally.
 
 See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimension is tagged *published*, *measured* or *estimated*, and the app shows the tag.
 
+9. **CMC1 fusion takedown** (tick *CMC1 fusion* on the first page).
+   - The fused M1 + trapezium block is found: it is the long bone carrying the fixation hardware, or it can be clicked.
+   - Osteotomy 1 (trapezium side) goes through the old joint line. The line is found where the block's cross-section falls fastest from the trapezium to the M1 base.
+   - The M1 is usually fused at an angle to the trapezium (65° to the PAST in case 4). So the cut is first squared to the M1 shaft, then turned halfway toward parallel with the PAST. This lets the cup sit parallel to the PAST without losing much M1.
+   - Osteotomy 2 (M1 side) is the usual M1 resection, square to the shaft just past the oblique face.
+   - An optional wafer takes out more fusion mass when the thumb would be too long.
+   - The cut faces become the joint surfaces for the plan. Lengthening is measured against the fused thumb.
+   - Click the cut plane (or *Place in 3D*) to move or tilt it with handles or buttons. This is done on the fused pre-op bones with the old hardware shown; each change re-cuts the block and keeps the implant choices.
+   - Old screw tracks within 1 mm of the cup bed or the stem are flagged.
+10. **Metal** (tick *Remove metal*; ticked automatically with a fusion).
+    - Metal (≥ 2600 HU) never belongs to a bone.
+    - The bright halo round plates and screws (blooming, partial volume) would otherwise stay on the bone as a crust in the shape of the plate. It is cut out to 0.7 mm, then given back wherever it continues the bone outside the halo (a conditional dilation, no further than the halo is wide).
+    - Bone up to a screw thread is kept, but a plate's halo in soft tissue is not. Fixed-margin removal takes away the bone next to the screws as well.
+    - The metal is shown as hardware in the pre-op view. Metal found without the option ticked gives a warning.
+    - In case 4 this cut 184 mm³ of halo away and kept 355 mm³ of bone touching the metal.
+
 ## Validation so far
 
 Three de-identified cases with known TOUCH implants (not distributed). Cases 1 and 2 have pre-op CT, pre-op radiographs and post-op radiographs. Case 3 has pre-op radiographs, a pre-op wrist MR and post-op radiographs.
@@ -72,6 +88,7 @@ Three de-identified cases with known TOUCH implants (not distributed). Cases 1 a
 | 1 | C9 cup, stem 0, S 15° neck | C9, stem 0, S 15° |
 | 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, S 15° (M = +2 mm, i.e. lengthening ~3 mm; the arch suggests a pre-op shortening) |
 | 3 | C9 cup (measured), stem 4 | X-ray mode on the pre-op AP: stem 3–4, depending on the canal reading |
+| 4 | CMC1 fusion (plate and screws), takedown planned | C9 cup 4° from the PAST, stem XS, 7.6 mm M1 squaring cut, −0.6 mm net length vs the fused thumb, no warnings |
 
 M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by eye: case 1 +7.5 mm vs +6.0 to +7.6 mm; case 2 +2.2 mm vs +0.5 to +1.9 mm. In the CT scan position the automatic arch hit its ±8 mm search limit on case 1.
 

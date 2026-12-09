@@ -11,6 +11,7 @@ import { drrPixel } from '../cmc/drr.js';
 import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
 import { cupProudDefault, PLAN_RULES } from '../cmc/plan.js';
+import { rotAxis, mvec, unit as vunit } from '../cmc/vec.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -109,12 +110,16 @@ function showSeries(result, message) {
   $('#series').hidden = false; $('#progress').hidden = true;
 }
 
+// a fused joint nearly always still holds its plate or screws
+$('#opt-fusion').addEventListener('change', (e) => { if (e.target.checked) $('#opt-metal').checked = true; });
 $('#btn-analyze').addEventListener('click', () => {
   const v = (document.querySelector('input[name=series]:checked') || {}).value;
   if (!v) return;
   const [kind, id] = v.split(':');
   showError('');
-  if (kind === 'ct') { progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
+  const pf = st.pendingPlan && st.pendingPlan.plan && st.pendingPlan.plan.fusion;
+  const opts = { fusion: $('#opt-fusion').checked, removeMetal: $('#opt-metal').checked, ost: $('#opt-fusion').checked && pf ? pf : null };
+  if (kind === 'ct') { progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id, opts }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
 });
 
 // Large scans (both hands, whole arm, PET/CT): the user clicks the thumb base on a bone projection first.
@@ -156,7 +161,7 @@ worker.onmessage = (ev) => {
   else if (m.type === 'rom') { if (m.seq === st.romSeq) onRom(m.payload); }
   else if (m.type === 'pose') { if (m.seq === st.poseSeq) onPose(m.payload); }
   else if (m.type === 'trimmed') onTrimmed(m.payload);
-  else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [] }; renderPanel(); requestEval(); }
+  else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [], ...(st.plan && st.plan.fusion ? { fusion: st.plan.fusion } : {}) }; renderPanel(); requestEval(); }
   else if (m.type === 'xray') startXray(m.payload);
   else if (m.type === 'pickThumb') showThumbPicker(m);
   else if (m.type === 'apview') onApView(m);
@@ -173,7 +178,11 @@ function enterApp() {
     viewer.onPickNothing = () => { if (st.impSel) closeImplantPop(); };
     viewer.onGizmoStart = () => { if (anim) stopMotion(); };
     viewer.onGizmoDrag = (h, v) => hud(gizmoText(h.id, v));
-    viewer.onGizmoCommit = (h, v) => { applyGizmo(h.id, v); hud(null); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
+    viewer.onGizmoCommit = (h, v) => {
+      hud(null);
+      if (h.id.startsWith('ost.')) { applyOstGizmo(h.id, v); return; }
+      applyGizmo(h.id, v); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400);
+    };
     viewer.pickImplants = true;
     img2d = new Image2D($('#xr'));
     img2d.labelsOn = true;
@@ -202,9 +211,11 @@ function toast(msg, kind = '') { const h = $('#hud'); h.hidden = false; h.innerH
 
 // ───────────────────────── CT case ─────────────────────────
 function onAnalyzed(a) {
+  if (a.keep && st.a && st.a.ok && a.ok) { onRecut(a); return; }
   enterApp();
   st.mode = 'ct'; st.a = a; st.rom = null; st.pose = null;
   viewer.setCase(a);
+  viewer.setFusion(a.fusion ? a : null);
   $('#case-title').textContent = a.ok ? `${a.side === 'L' ? 'Left' : a.side === 'R' ? 'Right' : ''} thumb · CT` : 'CT — bones not identified';
   for (const b of document.querySelectorAll('.vbtn')) b.hidden = !a.ok && b.dataset.view !== 'plan';
   $('#btn-pdf').disabled = $('#btn-json').disabled = !a.ok;
@@ -226,6 +237,90 @@ function onAnalyzed(a) {
   if (otherView) { st.pendingXrPts = pend.xrPts || null; worker.postMessage({ type: 'apview', view: st.apView }); }
   setView('plan');
   requestEval();
+  metalToast(a);
+}
+function metalToast(a) {
+  const m = a.metal;
+  if (m && m.mm3 > 5 && !m.removed) toast(`Metal in the scan (${Math.round(m.mm3)} mm³: plates or screws). Its bright halo may be counted as bone; plan again with "Remove metal" ticked on the first page.`, 'warn');
+}
+
+// ── CMC1 fusion takedown: the osteotomy splitting the fused block ──
+/** The cut moved: the worker re-split the block and rebuilt the two pieces; the user's implant choices are kept. */
+function onRecut(a) {
+  st.a = a; st.rom = null; st.ostBusy = false;
+  viewer.setCase(a, { keepCamera: true });
+  viewer.setFusion(a);
+  st.plan = { ...a.plan, lengthTarget: st.plan ? st.plan.lengthTarget || 0 : 0, edits: st.plan ? st.plan.edits : [] };
+  if (a.drr) setCtRadiograph(a, null);
+  hud(null);
+  requestEval();
+}
+/** In-plane directions of the cut: u toward radial, v toward palmar. */
+function ostAxes(o) {
+  const n = o.n, fr = st.a.frame || {}, rad = fr.radial || [1, 0, 0];
+  const u = vunit(rad.map((x, i) => x - n[i] * dot3(rad, n)));
+  let v = cross3(n, u);
+  if (fr.palmar && dot3(v, fr.palmar) < 0) v = v.map((x) => -x);
+  return { n, u, v };
+}
+function sendOst(o, reset = false) {
+  st.plan.fusion = o;
+  viewer.setFusion({ ...st.a, fusion: { ...st.a.fusion, ost: o } }); // the plane moves at once; the bone follows
+  if (st.impSel === 'osteotomy') renderImplantPop();
+  clearTimeout(st.ostT);
+  st.ostT = setTimeout(() => {
+    st.ostBusy = true; hud('Cutting the osteotomy and rebuilding the two pieces…');
+    worker.postMessage({ type: 'osteotomy', ost: reset ? null : o, reset, plan: st.plan });
+  }, 350);
+}
+function moveOst(fn) { const o = st.plan.fusion; if (!o) return; sendOst(fn({ ...o, p: [...o.p], n: [...o.n] })); }
+const ostTilt = (o, k, deg) => ({ ...o, n: vunit(mvec(rotAxis(k, (deg * Math.PI) / 180), o.n)), pastW: null });
+const ostLevel = (o, d) => ({ ...o, p: o.p.map((x, i) => x + o.n[i] * d) });
+function applyOstGizmo(id, v) {
+  moveOst((o) => {
+    const A = ostAxes(o);
+    if (id === 'ost.a') return ostLevel(o, v);
+    return ostTilt(o, id === 'ost.tr' ? A.v : A.u, v);
+  });
+}
+/** Controls shared by the side-panel card and the popover. */
+function ostControls() {
+  const F = st.a.fusion, o = st.plan.fusion || F.ost, ev = st.ev;
+  const b = (label, fn, title = '') => el('button', { class: 'btn small', title, disabled: !!st.ostBusy, onclick: () => moveOst(fn) }, label);
+  const sw = (c) => { const e = el('span', { class: 'sw' }); e.dataset.c = hex(c); return e; };
+  const row = (c, name, minus, value, plus) => el('div', { class: 'nrow' }, el('span', { class: 'k' }, c != null ? sw(c) : null, name), minus, el('span', { class: 'v' }, value), plus);
+  const lvl = dot3(o.p.map((x, i) => x - F.def.p[i]), F.def.n);
+  const A = ostAxes(o), d = F.def.n;
+  const tiltR = (Math.asin(Math.max(-1, Math.min(1, dot3(o.n, A.u) - dot3(d, A.u)))) * 180) / Math.PI;
+  const tiltP = (Math.asin(Math.max(-1, Math.min(1, dot3(o.n, A.v) - dot3(d, A.v)))) * 180) / Math.PI;
+  const fromSquare = (Math.acos(Math.max(-1, Math.min(1, dot3(o.n, d)))) * 180) / Math.PI;
+  const L = ev && ev.length ? ev.length.lengtheningMm : NaN;
+  return [
+    row(GIZMO.axis, 'Level', b('proximal', (q) => ostLevel(q, -0.5)), `${sgn(lvl, 1)}`, b('distal', (q) => ostLevel(q, 0.5))),
+    row(GIZMO.radial, 'Tilt', b('ulnar', (q) => ostTilt(q, ostAxes(q).v, -2)), `${fmt(tiltR, 0)}°`, b('radial', (q) => ostTilt(q, ostAxes(q).v, 2))),
+    row(GIZMO.palmar, 'Tilt', b('dorsal', (q) => ostTilt(q, ostAxes(q).u, 2)), `${fmt(tiltP, 0)}°`, b('palmar', (q) => ostTilt(q, ostAxes(q).u, -2))),
+    row(null, 'Wafer removed', b('−', (q) => ({ ...q, gap: Math.max(0, Math.round(((q.gap || 0) - 0.5) * 10) / 10) })), `${fmt(o.gap || 0, 1)} mm`, b('+', (q) => ({ ...q, gap: Math.round(((q.gap || 0) + 0.5) * 10) / 10 }))),
+    el('div', { class: 'row gap wrap' },
+      el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Cut square to the M1 shaft at the current level', onclick: () => moveOst((q) => ({ ...q, n: [...F.def.n], pastW: 0 })) }, 'Square to M1 shaft'),
+      el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Back to the automatic osteotomy: the old joint line, turned halfway toward parallel with the PAST', onclick: () => sendOst(F.ost, true) }, 'Default')),
+    el('div', { class: 'kv' },
+      el('span', { class: 'k' }, 'Cut from square to the M1 shaft'), el('span', { class: 'v' }, `${fmt(fromSquare, 0)}°${o.pastW ? ` (${Math.round(o.pastW * 100)}% to PAST)` : ''}`),
+      el('span', { class: 'k' }, 'Trapezium left (PAST to cut)'), el('span', { class: 'v' }, `${fmt(F.trapHeightMm, 1)} mm`),
+      el('span', { class: 'k' }, 'M1 piece · squaring cut'), el('span', { class: 'v' }, `${fmt(F.m1LengthMm, 1)} · ${fmt(st.plan.m1Cut.t, 1)} mm`),
+      F.waferMm3 > 1 ? el('span', { class: 'k' }, 'Wafer of fusion mass') : null, F.waferMm3 > 1 ? el('span', { class: 'v' }, `${Math.round(F.waferMm3)} mm³`) : null,
+      el('span', { class: 'k' }, 'Net lengthening vs. the fused thumb'), el('span', { class: `v ${L > (st.plan.lengthTarget || 0) + 2 ? 'bad' : ''}` }, sgn(L))),
+  ];
+}
+function renderFusionCard(P) {
+  const F = st.a && st.a.fusion;
+  if (!F || !st.plan || !st.plan.fusion) return;
+  const m = st.a.metal;
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Takedown osteotomy', el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => { st.impSel = 'osteotomy'; renderImplantPop(); } }, 'Place in 3D')),
+    el('p', { class: 'small muted' }, `The fused block is split at the old joint line (${F.def.why}); the trapezium cut is turned toward the proximal trapezial surface so the cup can sit parallel to it, and the M1 is then squared to its shaft (the second cut, "M1 resection"). Add a wafer to take out more fusion mass when the thumb would be too long.`),
+    ...ostControls(),
+    m && m.mm3 > 5 ? el('div', { class: 'row gap' }, el('span', { class: 'small muted' }, `Hardware ${Math.round(m.mm3)} mm³${m.removed ? `, halo cut ${Math.round(m.haloMm3)} mm³` : ' (not removed)'}`), el('span', { class: 'spacer' }),
+      el('button', { class: `chip ${viewer.showHardware !== false ? 'on' : ''}`, onclick: () => { viewer.setShowHardware(viewer.showHardware === false); renderPanel(); } }, 'Show hardware')) : null));
 }
 
 const AP_VIEW_DEFAULT = { ra: 45, pa: 0 };
@@ -349,6 +444,7 @@ const GIZMO_TEXT = {
   'cup.tr': ['Cup tilt', '°'], 'cup.tp': ['Cup tilt', '°'],
   'stem.r': ['Stem shift', 'mm', 'radial', 'ulnar'], 'stem.p': ['Stem shift', 'mm', 'palmar', 'dorsal'], 'stem.a': ['Stem', 'mm', 'proud', 'deeper'],
   'stem.tr': ['Stem tip tilt', '°'], 'stem.tp': ['Stem tip tilt', '°'], 'stem.rot': ['Stem rotation', '°'], 'neck.rot': ['Neck offset turned', '°'],
+  'ost.a': ['Osteotomy', 'mm', 'distal', 'proximal'], 'ost.tr': ['Osteotomy tilt', '°'], 'ost.tp': ['Osteotomy tilt', '°'],
 };
 function gizmoText(id, v) {
   const [name, unit, pos, neg] = GIZMO_TEXT[id] || [id, ''];
@@ -380,10 +476,11 @@ function applyGizmo(id, v) {
     case 'neck.rot': plan.neck.rot = Math.round((plan.neck.rot || 0) + v); break;
   }
 }
-function closeImplantPop() { st.impSel = null; $('#imp-pop').hidden = true; viewer.setGizmo(null); }
+function closeImplantPop() { st.impSel = null; $('#imp-pop').hidden = true; viewer.setGizmo(null); viewer.setIsolate(null); }
 function renderImplantPop() {
   const box = $('#imp-pop'), k = st.impSel;
-  if (!k || !st.plan || !st.ev || st.mode !== 'ct' || st.view === 'xray') { box.hidden = true; if (viewer) viewer.setGizmo(null); return; }
+  if (!k || !st.plan || !st.ev || st.mode !== 'ct' || st.view === 'xray') { box.hidden = true; if (viewer) { viewer.setGizmo(null); viewer.setIsolate(null); } return; }
+  if (anim) stopMotion();
   const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
   const upd = (fn) => { fn(); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
   const r1 = (x) => Math.round(x * 100) / 100;
@@ -393,7 +490,18 @@ function renderImplantPop() {
   const cycle = (list, cur, d) => { const i = list.findIndex((x) => x.id === cur); return list[Math.max(0, Math.min(list.length - 1, i + d))].id; };
   const rows = [];
   let title = '', spec = null, note = '';
-  if (k === 'cup') {
+  if (k === 'osteotomy') {
+    if (!plan.fusion) { closeImplantPop(); return; }
+    title = 'Takedown osteotomy';
+    rows.push(...ostControls());
+    const A = ostAxes(plan.fusion);
+    spec = { pivot: plan.fusion.p, handles: [
+      { id: 'ost.a', type: 'move', dir: A.n, color: GIZMO.axis },
+      { id: 'ost.tr', type: 'turn', dir: A.v, color: GIZMO.radial }, // turns the cut to face radially/ulnarly
+      { id: 'ost.tp', type: 'turn', dir: A.u, color: GIZMO.palmar, r: 0.98 },
+    ] };
+    note = 'Shown on the fused (pre-op) bones with the old hardware. Each change re-cuts the block and rebuilds the two pieces.';
+  } else if (k === 'cup') {
     const cup = cupOf(sys, plan.cup.id), c = plan.cup;
     title = `Cup · ${cup.shape} Ø${val(cup.d)} mm`;
     rows.push(row(null, 'Size', btn('−', () => { c.id = cycle(sys.cups, c.id, -1); }), `${cup.shape} Ø${val(cup.d)}`, btn('+', () => { c.id = cycle(sys.cups, c.id, 1); })));
@@ -450,10 +558,11 @@ function renderImplantPop() {
   box.append(
     el('div', { class: 'row' }, el('b', {}, title), el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', title: 'Close', onclick: closeImplantPop }, '✕')),
     ...rows,
-    el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L))),
+    k === 'osteotomy' ? null : el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L))),
     el('p', { class: 'small muted' }, `${note ? `${note} ` : ''}In the view, drag an arrow to move it or a ring to turn it (colours match the rows). Click another component, or empty space, to close.`));
   paintSwatches(box);
   box.hidden = false;
+  viewer.setIsolate(k);
   viewer.setGizmo(k, spec);
 }
 
@@ -519,6 +628,7 @@ function renderPanel() {
   const upd = (fn) => { fn(); st.rom = null; requestEval(); };
   if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
+  renderFusionCard(P);
   // implant
   const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, plan.cup.id)); plan.cup.id = v; if ((plan.cup.proud ?? was) === was) plan.cup.proud = cupProudDefault(cupOf(sys, v)); }));
   const stemSel = select(sys.stems.map((s) => ({ value: s.id, label: `${s.id} · ${val(s.length)} mm${s.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.stem.id, (v) => upd(() => { plan.stem.id = v; }));
@@ -588,6 +698,7 @@ function renderLengthCard(P) {
     st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, st.a.drr && st.a.drr.pose
       ? `Arch measured on the CT seen as an AP radiograph with the thumb moved to ${fmt(st.a.drr.pose.to.ra, 0, '°')} radial abduction (scan position ${fmt(st.a.drr.pose.from.ra, 0, '°')} radial, ${fmt(st.a.drr.pose.from.pa, 0, '°')} palmar). The four arch points were placed automatically: check them on the X-ray view.`
       : 'The X-ray view shows the thumb where the scan has it, not in the radiographic position: place the four arch points by hand, or switch the view to the simulated radiograph.') : null,
+    st.a && st.a.fusion ? el('div', { class: 'w note' }, 'Fusion takedown: the arch and the Ledoux ratio read the fused thumb, with the M1 base at the cut, so they are only a rough guide here. Lengthening is measured against the fused thumb: 0 keeps its present length.') : null,
     el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (an arch broken by M1 collapse → lengthen by the deficit; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension, de Quervain).')));
 }
 
@@ -627,11 +738,11 @@ function renderMotion(P) {
   card.append(el('div', { class: 'legend-inline small' }, ...[['reach', 'free (reachable)'], ['bone', 'bone impingement'], ['implant', 'implant on bone'], ['cone', 'neck–cup (mobility cone)']].map(([k, t]) => el('span', {}, el('span', { class: 'sw', 'data-c': k }), ` ${t}   `))));
   if (r) {
     const blocked = Object.entries(r.blockedBy).map(([k, n]) => { const [what, l] = k.split(':'); return `${what === 'cone' ? 'neck–cup contact' : `${what === 'implant' ? 'implant vs ' : ''}${boneName(+l)}`}: ${n}`; });
-    card.append(el('div', { class: 'kv' },
+    card.append(...[el('div', { class: 'kv' },
       el('span', { class: 'k' }, 'Functional envelope free of impingement'), el('span', { class: `v ${r.envelopeFreePct < 70 ? 'bad' : r.envelopeFreePct < 90 ? 'warn' : 'good'}` }, fmt(r.envelopeFreePct, 0, '%')),
       el('span', { class: 'k' }, 'Blocked positions in the envelope'), el('span', { class: 'v' }, `${r.envelopeBlocked} / ${r.envelopeCells}`)),
     blocked.length ? el('p', { class: 'small muted' }, `Blocked by — ${blocked.join(' · ')}`) : null,
-    el('ul', { class: 'sites' }, r.sites.slice(0, 5).map((s) => el('li', {}, `${s.kind === 0 ? 'M1' : s.kind === 1 ? 'Neck' : 'Collar'} against ${boneName(s.label)} (${s.n} contact points)`))));
+    el('ul', { class: 'sites' }, r.sites.slice(0, 5).map((s) => el('li', {}, `${s.kind === 0 ? 'M1' : s.kind === 1 ? 'Neck' : 'Collar'} against ${boneName(s.label)} (${s.n} contact points)`)))].filter(Boolean));
   }
   const f = st.functional;
   const setF = (k) => (v) => { st.functional = { ...st.functional, [k]: v }; requestRom(250); };
@@ -655,7 +766,7 @@ function renderMotion(P) {
 
 function seeThroughChip() {
   const on = viewer.boneOpacity < 1;
-  return el('button', { class: `chip ${on ? 'on' : ''}`, title: 'Semi-transparent bones: see the implant against the cortices', onclick: () => { viewer.setBoneOpacity(on ? 1 : 0.35); renderTools(); } }, 'See-through bones');
+  return el('button', { class: `chip ${on ? 'on' : ''}`, title: 'Semi-transparent bones: see the implant against the cortices', onclick: () => { viewer.setBoneOpacity(on ? 1 : 0.5); renderTools(); } }, 'See-through bones');
 }
 
 function renderTools() {
@@ -826,7 +937,7 @@ function renderXrayPanel(P) {
 // ───────────────────────── save / load / report ─────────────────────────
 $('#btn-json').addEventListener('click', () => {
   const data = { app: 'cmc-planner', v: 1, savedAt: new Date().toISOString(), mode: st.mode };
-  if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint(), apView: st.apView, xrPts: st.xr && st.xr.fromCT ? st.xr.pts : undefined });
+  if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint(), apView: st.apView, xrPts: st.xr && st.xr.fromCT ? st.xr.pts : undefined, options: { fusion: !!(st.a && st.a.fusion), removeMetal: !!(st.a && st.a.metal && st.a.metal.removed) } });
   if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib };
   download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `cmc-plan-${new Date().toISOString().slice(0, 10)}.json`);
 });
@@ -841,10 +952,14 @@ async function loadPlanFile(f) {
       const fp = fingerprint();
       if (data.fingerprint && fp && Math.abs(data.fingerprint.m1LengthMm - fp.m1LengthMm) > 2) toast('This plan was made on a different scan (M1 length differs); positions may not match.', 'bad');
       st.plan = data.plan; if (data.functional) st.functional = data.functional; st.rom = null;
+      if (data.plan.fusion && st.a.fusion) worker.postMessage({ type: 'osteotomy', ost: data.plan.fusion, plan: data.plan }); // re-cut where it was saved
       if (data.apView) { st.apView = data.apView; st.pendingXrPts = data.xrPts || null; worker.postMessage({ type: 'apview', view: data.apView }); }
       renderPanel(); requestEval();
     } else if (st.mode === 'xray' && data.xr) { Object.assign(st.xr, data.xr); img2d.points = st.xr.pts; img2d.draw(); renderPanel(); }
-    else { st.pendingPlan = data; showError(''); progress(0, `Plan loaded (${data.mode === 'xray' ? 'X-ray' : 'CT'}). Now open the same ${data.mode === 'xray' ? 'radiograph' : 'CT'}; the plan will be applied.`); $('#bar').style.width = '0'; }
+    else {
+      // a fusion plan: the same options are needed to rebuild the pieces
+      if (data.options) { $('#opt-fusion').checked = !!data.options.fusion; $('#opt-metal').checked = !!data.options.removeMetal; }
+      st.pendingPlan = data; showError(''); progress(0, `Plan loaded (${data.mode === 'xray' ? 'X-ray' : 'CT'}). Now open the same ${data.mode === 'xray' ? 'radiograph' : 'CT'}; the plan will be applied.`); $('#bar').style.width = '0'; }
   } catch (e) { (st.mode ? toast : showError)(`Could not read the plan: ${e.message}`, 'bad'); }
 }
 
@@ -866,6 +981,26 @@ async function buildReport() {
     const ev = st.ev, plan = st.plan, sys = SYSTEMS[plan.system];
     const cup = cupOf(sys, plan.cup.id), stem = stemOf(sys, plan.stem.id), neck = sys.necks.find((n) => n.id === plan.neck.id);
     doc.para(`Source: CT${st.a.series && st.a.series.label ? ` (${st.a.series.label})` : ''}. ${st.a.side === 'L' ? 'Left' : st.a.side === 'R' ? 'Right' : ''} thumb.`, { size: 10 });
+    const F = st.a.fusion, o = plan.fusion;
+    if (F && o) {
+      doc.heading('CMC1 fusion takedown', 13);
+      const A = ostAxes(o), d = F.def.n;
+      const lvl = dot3(o.p.map((x, i) => x - F.def.p[i]), d);
+      const deg = (x) => (Math.asin(Math.max(-1, Math.min(1, x))) * 180) / Math.PI;
+      const fromSq = (Math.acos(Math.max(-1, Math.min(1, dot3(o.n, d)))) * 180) / Math.PI;
+      const m = st.a.metal || {};
+      doc.table([
+        ['Osteotomy 1 (trapezium side)', `old joint line${lvl ? ` ${sgn(lvl, 1)}` : ''}; ${fmt(fromSq, 0)}° from square to the M1`],
+        ['  its tilt radial / palmar', `${fmt(deg(dot3(o.n, A.u) - dot3(d, A.u)), 0)}° / ${fmt(deg(dot3(o.n, A.v) - dot3(d, A.v)), 0)}°${o.pastW ? ` (${Math.round(o.pastW * 100)}% toward the PAST)` : ''}`],
+        ['Osteotomy 2 (M1 side)', `${plan.m1Cut.t.toFixed(1)} mm from the piece's base, square to the shaft`],
+        o.gap ? ['Wafer of fusion mass', `${o.gap} mm (${Math.round(F.waferMm3)} mm³)`] : null,
+        ['Trapezium left (PAST to cut)', `${fmt(F.trapHeightMm, 1)} mm`],
+        ['M1 piece before the squaring cut', `${fmt(F.m1LengthMm, 1)} mm`],
+        ['Hardware in the scan', m.mm3 > 5 ? `${Math.round(m.mm3)} mm³${m.removed ? `; halo ${Math.round(m.haloMm3)} mm³ cut away` : '; not removed'}` : 'none seen'],
+        ev.hardware && (ev.hardware.cupPct >= 2 || ev.hardware.stemPct >= 2) ? ['Old screw tracks within 1 mm', `${fmt(ev.hardware.cupPct, 0)}% of the cup bed · ${fmt(ev.hardware.stemPct, 0)}% of the stem`, ev.hardware.cupPct >= 2 ? 'warn' : null] : null,
+      ].filter(Boolean));
+      doc.para('The fused block is split through the old joint; the trapezium cut is turned toward the proximal trapezial surface so the cup sits close to parallel with it, and the M1 piece is squared to its shaft. Lengths and the lengthening below are measured against the fused thumb.', { size: 9, color: [0.35, 0.35, 0.4] });
+    }
     doc.heading('Implant', 13);
     doc.table([
       ['System', `${sys.name} (${sys.maker})`],
