@@ -541,11 +541,12 @@ function startXray(img) {
   const mm = img.mmPerPx ? img.mmPerPx / (img.spacingKind === 'imager' ? settings.magnification : 1) : null;
   st.xr = { img, mmPerPx: mm, pts: {}, settings, calib: null, fromCT: false };
   if (st.pendingPlan && st.pendingPlan.xr) { Object.assign(st.xr, st.pendingPlan.xr); st.pendingPlan = null; }
-  $('#case-title').textContent = `X-ray${img.laterality ? ` · ${img.laterality === 'L' ? 'left' : img.laterality === 'R' ? 'right' : img.laterality}` : ''}${img.view ? ` · ${img.view}` : ''}`;
+  $('#case-title').textContent = `X-ray${/^[LR]$/.test(img.laterality || '') ? ` · ${img.laterality === 'L' ? 'left' : img.laterality === 'R' ? 'right' : img.laterality}` : ''}${img.view ? ` · ${img.view}` : ''}`;
   for (const b of document.querySelectorAll('.vbtn')) b.hidden = b.dataset.view !== 'xray';
   setView('xray');
   img2d.setImage(img);
-  img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: true }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: true }, ...XR_LANDMARKS];
+  const calOpt = !!st.xr.mmPerPx; // without pixel spacing the calibration points come first and are required
+  img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: calOpt }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: calOpt }, ...XR_LANDMARKS];
   img2d.points = st.xr.pts;
   img2d.advance();
   img2d.overlay = drawXrOverlay;
@@ -717,6 +718,6 @@ async function buildReport() {
   for (const s of Object.values(SOURCES)) doc.para(`• ${s}`, { size: 9 });
   return doc.build();
 }
-window.__cmc = { st };
+window.__cmc = { st, buildReport, loadPlanFile };
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 function jpegOf(canvas) { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.fillStyle = '#151a21'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', 0.92); }

@@ -14,6 +14,7 @@ export const SOURCES = {
   sscp: 'TOUCH CMC1 Summary of Safety and Clinical Performance (RCSPC 110-32C005.02, Keri Medical) §C.1.1',
   brochure: 'TOUCH brochure SB_110-002.02 (2025) and TOUCH Range CB 110_74.00 (2026)',
   xray: 'Measured on two calibrated post-operative radiograph sets of known TOUCH components (this project)',
+  oaCase: 'Measured on the published post-operative radiographs of a known size-1 stem, scaled by the 9 mm cup: Arch Orthop Trauma Surg 2025, doi:10.1007/s00402-025-05751-w, Fig. 4 (CC BY 4.0)',
   maiaST: 'MAÏA surgical technique (Groupe Lépine; distributor copy)',
   raskin: 'Raskin et al., Acta Orthop Belg 2025;91:309 (theoretical ROM 137° dual mobility)',
   touchCone: 'Keri Medical product information: 116° mobility cone',
@@ -32,12 +33,12 @@ const touchCups = [
 // Stem lengths: size 0 and XS measured (24.7 / 23.1 mm after magnification correction), others by the 2 mm step
 // typical of homothetic small-joint stems (MAÏA: 24/26/28/30 mm). Width = medio-lateral at the stem top.
 const touchStems = [
-  ['XS', 23.0, 6.9, 'measured'], ['0', 25.0, 7.1, 'measured'], ['1', 27.0, 7.5, 'estimated'],
+  ['XS', 23.0, 6.9, 'measured'], ['0', 25.0, 7.1, 'measured'], ['1', 27.0, 7.5, 'measured', 'oaCase'],
   ['2', 29.0, 7.9, 'estimated'], ['3', 31.0, 8.3, 'estimated'], ['4', 33.0, 8.7, 'estimated'],
-].map(([id, L, W, prov], k) => ({
+].map(([id, L, W, prov, src], k) => ({
   id, ref: `STO${id}`, rank: k,
-  length: dim(L, prov, prov === 'measured' ? 'xray' : null),
-  width: dim(W, prov === 'measured' ? 'measured' : 'estimated', 'xray'), // medio-lateral at the top
+  length: dim(L, prov, prov === 'measured' ? src || 'xray' : null),
+  width: dim(W, prov === 'measured' && !src ? 'measured' : 'estimated', 'xray'), // medio-lateral at the top
   depth: dim(+(W * 0.78).toFixed(2), 'estimated', null), // dorso-palmar (trilobe section, flat dorsal side)
   tip: dim(2.4, 'measured', 'xray'),
 }));
@@ -64,7 +65,7 @@ export const TOUCH = {
     'K-wire centred and perpendicular to the trapezium surface; ream over the wire; cup seated to the coated part.',
     'Trial necks: avoid over-tensioning and impingement; aim ½–1 head-size piston under traction.',
   ],
-  srcNote: 'Sizes and cup heights published (IFU, SSCP). Stem lengths XS/0 measured on calibrated radiographs; sizes 1–4 estimated.',
+  srcNote: 'Sizes and cup heights published (IFU, SSCP). Stem lengths XS/0/1 measured on radiographs of known implants; sizes 2–4 estimated.',
 };
 
 export const TOUCH_PLUS = {

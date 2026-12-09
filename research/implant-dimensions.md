@@ -17,9 +17,12 @@ Every dimension in `src/cmc/implants.js` carries a provenance tag, which the app
 | Dual-mobility liner | one size | outer Ø7 mm, inner Ø4 mm | published (brochure) |
 | Mobility cone | — | 116° | published (Keri product information) |
 | Stem | XS, 0 | length 23 / 25 mm; proximal width 6.9 / 7.1 mm | measured |
-| Stem | 1, 2, 3, 4 | length 27 / 29 / 31 / 33 mm; width 7.5–8.7 mm | estimated (2 mm length step) |
+| Stem | 1 | length 27 mm (measured 26.2–27.3 mm on two views, scaled by the 9 mm cup) | measured on a published case* |
+| Stem | 2, 3, 4 | length 29 / 31 / 33 mm; width 7.9–8.7 mm (size 1 width 7.5 mm also estimated) | estimated (2 mm length step) |
 | Effective neck length | all | nominal − 0.8 mm (head seated in the liner, cone engagement) | measured |
 | Collar | — | Ø6.5 × 1.0 mm | measured |
+
+\* Post-operative radiographs of a scaphometacarpal TOUCH with a size-1 stem, M 15° neck and 9 mm conical cup: Arch Orthop Trauma Surg 2025, [doi:10.1007/s00402-025-05751-w](https://doi.org/10.1007/s00402-025-05751-w), Fig. 4 (CC BY 4.0). On the same images the size-1 stem's proximal width measured 6.6–6.7 mm, too close to XS/0 to resolve at this resolution, so the width table stays estimated.
 
 **Sources**
 
