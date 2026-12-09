@@ -52,3 +52,20 @@ test('cup cavity distance: inside negative, outside positive', () => {
   assert.ok(cavityDistance(cav, [0, 0, -7]) > 0);
   assert.ok(cavityDistance(cav, [8, 0, -2]) > 0);
 });
+
+test('stem axis follows the canal centreline, weighted to the narrow diaphysis', async () => {
+  const { stemAxisFit } = await import('../src/cmc/plan.js');
+  // M1 along +z from the origin; canal centre drifts 0.1 mm/mm in +x (5.7°) with a wide metaphysis offset at the top
+  const sections = [];
+  for (let t = 0; t <= 40; t++) {
+    const wide = t < 9;
+    const c = [0.1 * t + (wide ? 3 : 0), 0, t];
+    sections.push({ t, ok: true, canal: { w: wide ? 15 : 7, d: wide ? 15 : 6 }, centre: [0, 0, t], canalCentre: c });
+  }
+  const ctx = { id: { M1: { axis: [0, 0, 1], base: [0, 0, 0] } }, canal: { sections } };
+  const f = stemAxisFit(ctx, 6, 24);
+  const tilt = Math.atan2(f.dir[0], f.dir[2]) * 180 / Math.PI;
+  assert.ok(Math.abs(tilt - 5.71) < 1.0, `tilt ${tilt}`);
+  assert.ok(Math.abs(f.p[2] - 6) < 1e-6, 'point on the cut plane');
+  assert.ok(Math.abs(f.p[0] - 0.6) < 0.5, `centre at the cut ${f.p[0]}`);
+});

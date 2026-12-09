@@ -171,6 +171,9 @@ function enterApp() {
     viewer.onPick = onPick3d;
     viewer.onPickImplant = (h) => { if (st.mode === 'ct' && st.plan && !st.pickBones && st.tool !== 'brush') { st.impSel = h.kind; renderImplantPop(); } };
     viewer.onPickNothing = () => { if (st.impSel) closeImplantPop(); };
+    viewer.onGizmoStart = () => { if (anim) stopMotion(); };
+    viewer.onGizmoDrag = (h, v) => hud(gizmoText(h.id, v));
+    viewer.onGizmoCommit = (h, v) => { applyGizmo(h.id, v); hud(null); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
     viewer.pickImplants = true;
     img2d = new Image2D($('#xr'));
     img2d.labelsOn = true;
@@ -341,6 +344,42 @@ function playCircumduction() { if (anim) stopMotion(); else startMotion(); }
 // ── implant adjustment popover: click a component in the 3D view ──
 const GIZMO = { radial: 0xff6b6b, palmar: 0x5fd38d, axis: 0x6aa9ff };
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
+const GIZMO_TEXT = {
+  'cup.r': ['Cup shift', 'mm', 'radial', 'ulnar'], 'cup.p': ['Cup shift', 'mm', 'palmar', 'dorsal'], 'cup.a': ['Cup (with the trapezial cut)', 'mm', 'out', 'deeper'],
+  'cup.tr': ['Cup tilt', '°'], 'cup.tp': ['Cup tilt', '°'],
+  'stem.r': ['Stem shift', 'mm', 'radial', 'ulnar'], 'stem.p': ['Stem shift', 'mm', 'palmar', 'dorsal'], 'stem.a': ['Stem', 'mm', 'proud', 'deeper'],
+  'stem.tr': ['Stem tip tilt', '°'], 'stem.tp': ['Stem tip tilt', '°'], 'stem.rot': ['Stem rotation', '°'], 'neck.rot': ['Neck offset turned', '°'],
+};
+function gizmoText(id, v) {
+  const [name, unit, pos, neg] = GIZMO_TEXT[id] || [id, ''];
+  return `${name} ${v > 0 ? '+' : ''}${unit === 'mm' ? v.toFixed(1) : v.toFixed(0)}${unit === '°' ? '°' : ` ${unit}`}${pos ? ` ${v >= 0 ? pos : neg}` : ''}`;
+}
+/** A finished gizmo drag -> the plan (tilts follow the motion of the axis the ring turns). */
+function applyGizmo(id, v) {
+  const plan = st.plan, ev = st.ev, c = plan.cup, ps = plan.stem;
+  const r2 = (x) => Math.round(x * 100) / 100, r1d = (x) => Math.round(x * 10) / 10;
+  const tilt = (k, a, R, P) => { const m = cross3(k, a); return [v * dot3(m, R), v * dot3(m, P)]; };
+  switch (id) {
+    case 'cup.r': c.shiftR = r2((c.shiftR || 0) + v); break;
+    case 'cup.p': c.shiftP = r2((c.shiftP || 0) + v); break;
+    case 'cup.a': c.depth = r2((c.depth || 0) - v); break;
+    case 'cup.tr': case 'cup.tp': {
+      const k = id === 'cup.tr' ? ev.cup.palmarU : ev.cup.radialU;
+      const [dr, dp] = tilt(k, ev.cup.axis, ev.cup.radialU, ev.cup.palmarU);
+      c.incRU = r1d((c.incRU || 0) + dr); c.incDP = r1d((c.incDP || 0) - dp); break; // incDP > 0 = dorsal
+    }
+    case 'stem.r': ps.offR = r2((ps.offR || 0) + v); break;
+    case 'stem.p': ps.offP = r2((ps.offP || 0) + v); break;
+    case 'stem.a': ps.proud = r2((ps.proud || 0) + v); break;
+    case 'stem.tr': case 'stem.tp': {
+      const k = id === 'stem.tr' ? ev.stem.fitPal : ev.stem.fitRad;
+      const [dr, dp] = tilt(k, ev.stem.axis, ev.stem.fitRad, ev.stem.fitPal);
+      ps.tiltR = r1d((ps.tiltR || 0) + dr); ps.tiltP = r1d((ps.tiltP || 0) + dp); break;
+    }
+    case 'stem.rot': ps.rot = Math.round((ps.rot || 0) + v); break;
+    case 'neck.rot': plan.neck.rot = Math.round((plan.neck.rot || 0) + v); break;
+  }
+}
 function closeImplantPop() { st.impSel = null; $('#imp-pop').hidden = true; viewer.setGizmo(null); }
 function renderImplantPop() {
   const box = $('#imp-pop'), k = st.impSel;
@@ -353,7 +392,7 @@ function renderImplantPop() {
   const row = (c, name, minus, value, plus) => el('div', { class: 'nrow' }, el('span', { class: 'k' }, c != null ? sw(c) : null, name), minus, el('span', { class: 'v' }, value), plus);
   const cycle = (list, cur, d) => { const i = list.findIndex((x) => x.id === cur); return list[Math.max(0, Math.min(list.length - 1, i + d))].id; };
   const rows = [];
-  let title = '', arrows = [];
+  let title = '', spec = null, note = '';
   if (k === 'cup') {
     const cup = cupOf(sys, plan.cup.id), c = plan.cup;
     title = `Cup · ${cup.shape} Ø${val(cup.d)} mm`;
@@ -364,23 +403,47 @@ function renderImplantPop() {
     rows.push(row(GIZMO.palmar, 'Tilt', btn('palmar', () => { c.incDP = r1(c.incDP - 2); }), `${fmt(c.incDP, 0)}°`, btn('dorsal', () => { c.incDP = r1(c.incDP + 2); })));
     rows.push(row(GIZMO.axis, 'Trapezial cut', btn('less', () => { c.depth = r1(c.depth - 0.5); }), `${fmt(c.depth, 1)} mm`, btn('deeper', () => { c.depth = r1(c.depth + 0.5); })));
     rows.push(row(GIZMO.axis, 'Cup proud', btn('−', () => { c.proud = r1((c.proud ?? 0) - 0.25); }), `${fmt(c.proud ?? 0, 2)} mm`, btn('+', () => { c.proud = r1((c.proud ?? 0) + 0.25); })));
-    arrows = [{ at: ev.cup.rim, dir: ev.cup.radialU, color: GIZMO.radial }, { at: ev.cup.rim, dir: ev.cup.palmarU, color: GIZMO.palmar }, { at: ev.cup.rim, dir: ev.cup.axis, color: GIZMO.axis }];
+    spec = { pivot: ev.cup.rim, handles: [
+      { id: 'cup.r', type: 'move', dir: ev.cup.radialU, color: GIZMO.radial },
+      { id: 'cup.p', type: 'move', dir: ev.cup.palmarU, color: GIZMO.palmar },
+      { id: 'cup.a', type: 'move', dir: ev.cup.axis, color: GIZMO.axis },
+      { id: 'cup.tr', type: 'turn', dir: ev.cup.palmarU, color: GIZMO.radial }, // turns the cup to face radially/ulnarly
+      { id: 'cup.tp', type: 'turn', dir: ev.cup.radialU, color: GIZMO.palmar, r: 0.98 }, // ... palmarly/dorsally
+    ] };
+    note = 'The cup is symmetric about its axis, so it has five adjustments (turning it about its own axis changes nothing).';
   } else if (k === 'stem') {
     const stem = stemOf(sys, plan.stem.id);
     title = `Stem · size ${stem.id} (${val(stem.length)} mm${stem.length.prov === 'estimated' ? ', est.' : ''})`;
     rows.push(row(null, 'Size', btn('−', () => { plan.stem.id = cycle(sys.stems, plan.stem.id, -1); }), stem.id, btn('+', () => { plan.stem.id = cycle(sys.stems, plan.stem.id, 1); })));
-    rows.push(row(GIZMO.axis, 'M1 cut', btn('less', () => { plan.m1Cut.t = r1(plan.m1Cut.t - 0.5); }), `${fmt(plan.m1Cut.t, 1)} mm`, btn('more', () => { plan.m1Cut.t = r1(plan.m1Cut.t + 0.5); })));
-    rows.push(row(GIZMO.axis, 'Stem proud', btn('−', () => { plan.stem.proud = r1((plan.stem.proud || 0) - 0.25); }), `${fmt(plan.stem.proud || 0, 2)} mm`, btn('+', () => { plan.stem.proud = r1((plan.stem.proud || 0) + 0.25); })));
+    const ps = plan.stem, nb = (k, d) => () => { ps[k] = r1((ps[k] || 0) + d); };
+    rows.push(row(GIZMO.radial, 'Shift', btn('ulnar', nb('offR', -0.25)), `${fmt(ps.offR || 0, 2)} mm`, btn('radial', nb('offR', 0.25))));
+    rows.push(row(GIZMO.palmar, 'Shift', btn('dorsal', nb('offP', -0.25)), `${fmt(ps.offP || 0, 2)} mm`, btn('palmar', nb('offP', 0.25))));
+    rows.push(row(GIZMO.radial, 'Tip tilt', btn('ulnar', nb('tiltR', -1)), `${fmt(ps.tiltR || 0, 0)}°`, btn('radial', nb('tiltR', 1))));
+    rows.push(row(GIZMO.palmar, 'Tip tilt', btn('dorsal', nb('tiltP', -1)), `${fmt(ps.tiltP || 0, 0)}°`, btn('palmar', nb('tiltP', 1))));
+    rows.push(row(GIZMO.axis, 'Rotation', btn('−5°', nb('rot', -5)), `${fmt(ps.rot || 0, 0)}°`, btn('+5°', nb('rot', 5))));
+    rows.push(row(GIZMO.axis, 'Stem proud', btn('−', nb('proud', -0.25)), `${fmt(ps.proud || 0, 2)} mm`, btn('+', nb('proud', 0.25))));
+    rows.push(row(null, 'M1 cut', btn('less', () => { plan.m1Cut.t = r1(plan.m1Cut.t - 0.5); }), `${fmt(plan.m1Cut.t, 1)} mm`, btn('more', () => { plan.m1Cut.t = r1(plan.m1Cut.t + 0.5); })));
     const fit = (ev.stemFits || []).find((f) => f.id === stem.id);
-    if (fit) rows.push(el('div', { class: 'small muted' }, `canal fill ${Math.round(100 * fit.fill)}%`));
-    arrows = [{ at: ev.stem.top, dir: ev.stem.axis.map((x) => -x), color: GIZMO.axis, followM1: true }];
+    const moved = ['offR', 'offP', 'tiltR', 'tiltP', 'rot'].some((k2) => ps[k2]);
+    rows.push(el('div', { class: 'row gap' }, fit ? el('span', { class: 'small muted' }, `canal fill ${Math.round(100 * fit.fill)}%${ev.stemCover && ev.stemCover.outsidePct > 0.5 ? ` · ${ev.stemCover.outsidePct.toFixed(0)}% outside the bone` : ''}`) : null, el('span', { class: 'spacer' }),
+      el('button', { class: 'btn small', disabled: !moved, title: 'Back on the fitted canal axis', onclick: () => upd(() => { for (const k2 of ['offR', 'offP', 'tiltR', 'tiltP', 'rot']) delete ps[k2]; }) }, 'Centre in canal')));
+    const sg = ev.stem;
+    spec = { pivot: sg.top, followM1: true, handles: [
+      { id: 'stem.r', type: 'move', dir: sg.fitRad, color: GIZMO.radial },
+      { id: 'stem.p', type: 'move', dir: sg.fitPal, color: GIZMO.palmar },
+      { id: 'stem.a', type: 'move', dir: sg.axis.map((x) => -x), color: GIZMO.axis },
+      { id: 'stem.tr', type: 'turn', dir: sg.fitPal, color: GIZMO.radial }, // tip moves radially/ulnarly
+      { id: 'stem.tp', type: 'turn', dir: sg.fitRad, color: GIZMO.palmar, r: 0.98 }, // tip moves palmarly/dorsally
+      { id: 'stem.rot', type: 'turn', dir: sg.axis, color: GIZMO.axis, r: 0.55 },
+    ] };
   } else {
     const neck = neckOf(sys, plan.neck.id), fam = sys.necks.filter((n) => n.offset === neck.offset), alt = sys.necks.find((n) => n.size === neck.size && n.offset !== neck.offset);
     title = `Neck · ${neck.label}`;
     rows.push(row(null, 'Length', btn('shorter', () => { plan.neck.id = cycle(fam, plan.neck.id, -1); }), neck.size || neck.id, btn('longer', () => { plan.neck.id = cycle(fam, plan.neck.id, 1); })));
     if (alt) rows.push(el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Offset'), el('span', { class: 'v' }, `${neck.offset || 0}°`), btn(alt.offset ? `${alt.offset}° offset` : 'straight', () => { plan.neck.id = alt.id; })));
     rows.push(row(null, 'Offset turned', btn('−15°', () => { plan.neck.rot = (plan.neck.rot || 0) - 15; }), `${plan.neck.rot || 0}°`, btn('+15°', () => { plan.neck.rot = (plan.neck.rot || 0) + 15; })));
-    arrows = [{ at: ev.neck.base, dir: ev.neck.dir, color: GIZMO.axis, len: 7, followM1: true }];
+    spec = { pivot: ev.neck.base, followM1: true, handles: [{ id: 'neck.rot', type: 'turn', dir: ev.stem.axis, color: GIZMO.axis, r: 0.55 }] };
+    note = 'Drag the ring to turn the offset about the stem.';
   }
   const L = ev.length.lengtheningMm, tgt = plan.lengthTarget || 0;
   box.innerHTML = '';
@@ -388,10 +451,10 @@ function renderImplantPop() {
     el('div', { class: 'row' }, el('b', {}, title), el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', title: 'Close', onclick: closeImplantPop }, '✕')),
     ...rows,
     el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L))),
-    el('p', { class: 'small muted' }, 'Arrows in the view show the directions. Click another component, or empty space to close.'));
+    el('p', { class: 'small muted' }, `${note ? `${note} ` : ''}In the view, drag an arrow to move it or a ring to turn it (colours match the rows). Click another component, or empty space, to close.`));
   paintSwatches(box);
   box.hidden = false;
-  viewer.setGizmo(k, arrows);
+  viewer.setGizmo(k, spec);
 }
 
 function onPick3d(h, e) {
@@ -653,6 +716,8 @@ function drawCtOverlay(c, P, dpr) {
   if (x.arch) { const ci = x.arch.circle, cc = P(ci.c), r = ci.r * (P([1, 0])[0] - P([0, 0])[0]); c.beginPath(); c.arc(cc[0], cc[1], r, 0, 2 * Math.PI); c.setLineDash([6 * dpr, 4 * dpr]); c.strokeStyle = '#ff9bd2'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]); }
 }
 const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const mul3 = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 function fillHull(c, pts, color) {
   const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -811,7 +876,7 @@ async function buildReport() {
       ['Cup tilt', ev.cupInc ? `${fmt(ev.cupInc.ru, 0)}° radial, ${fmt(ev.cupInc.dp, 0)}° dorsal (vs ${ev.cupInc.ref})` : '—'],
       ['Cup shift', `${plan.cup.shiftR} mm radial, ${plan.cup.shiftP} mm palmar`],
       ['Trapezial resection', `${plan.cup.depth} mm below the reference surface; cup rim ${plan.cup.proud ?? 0} mm proud of the cut`],
-      ['Stem seating', `${(plan.stem && plan.stem.proud) || 0} mm proud of the M1 cut`],
+      ['Stem seating', (() => { const ps = plan.stem || {}, adj = [ps.offR && `${ps.offR} mm radial`, ps.offP && `${ps.offP} mm palmar`, ps.tiltR && `tip ${ps.tiltR}° radial`, ps.tiltP && `tip ${ps.tiltP}° palmar`, ps.rot && `rotated ${ps.rot}°`].filter(Boolean); return `${ps.proud || 0} mm proud of the M1 cut; ${adj.length ? `moved from the canal axis: ${adj.join(', ')}` : 'centred on the fitted canal axis'}`; })()],
     ]);
     doc.heading('Length and checks', 13);
     const L = ev.length.lengtheningMm, t = plan.lengthTarget || 0;

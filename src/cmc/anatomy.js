@@ -430,12 +430,14 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
       const ci = Math.round(sx / k), cj = Math.round(sy / k);
       for (let i = 0; i < n; i++) if (m[i + n * cj]) { i0 = Math.min(i0, i); i1 = Math.max(i1, i); }
       for (let j = 0; j < n; j++) if (m[ci + n * j]) { j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
-      return { w: (i1 - i0 + 1) * res, d: (j1 - j0 + 1) * res, area: k * res * res, c: [-R + (sx / k) * res, -R + (sy / k) * res] };
+      return { w: (i1 - i0 + 1) * res, d: (j1 - j0 + 1) * res, area: k * res * res, c: [-R + (sx / k) * res, -R + (sy / k) * res], mid: [-R + ((i0 + i1) / 2) * res, -R + ((j0 + j1) / 2) * res] };
     };
     const o = meas(ob), cm = cn ? meas(cn) : null;
     // the canal cannot leak outside the outer bone: a soft region larger than 90% of the section is a cortex gap
     const canal = cm && cm.area < 0.9 * o.area ? cm : null;
-    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))) });
+    // centre: of the outer bone; canalCentre: midway between the endosteal walls (where a centred stem sits)
+    const canalCentre = canal ? add(c, add(mul(wDir, canal.mid[0]), mul(dDir, canal.mid[1]))) : null;
+    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))), canalCentre });
     cen = [cen[0] + o.c[0], cen[1] + o.c[1]];
   }
   return { wDir, dDir, cortHU, cortPeak, cancel, sections: out };

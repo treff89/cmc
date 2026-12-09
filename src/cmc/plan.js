@@ -7,6 +7,10 @@
 // cup.depth is the trapezial resection: the flat cut lies this far below the reference level of the distal surface.
 // cup.proud is how far the cup rim stands above that cut (press-fit cups are usually left ~1 mm proud).
 // stem.proud is how far the stem top (neck seat) stands above the M1 cut face (0 = flush; negative = countersunk).
+// The stem axis is fitted to the canal centreline over the stem's length (narrow levels weigh most), so a centred
+// stem follows the canal rather than the whole-bone axis. Optional hand adjustments, all relative to that fit:
+// stem.offR / offP shift the stem radially / palmarly (mm), stem.tiltR / tiltP tilt its tip radially / palmarly
+// (degrees, about the stem top) and stem.rot turns it about its own axis (degrees; the neck offset turns with it).
 // Angles in degrees, distances in mm. Cup inclinations are relative to the proximal articular surface of the
 // trapezium (PAST, scaphotrapezial facet): incRU > 0 tilts the cup to face radially, incDP > 0 dorsally.
 // m1Cut.t is the resection level measured along the M1 shaft axis from the most proximal point of the M1 base.
@@ -166,12 +170,26 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   const tCut = plan.m1Cut.t;
   const secs = ctx.canal.sections.filter((s) => s.ok);
   const near = (t) => secs.reduce((b, s) => (!b || Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), null);
-  const sc = near(tCut + 6) || near(tCut);
-  const Tc = sc ? sub(sc.centre, mul(ax, sc.t - tCut)) : add(M1.base, mul(ax, tCut)); // canal centre at the cut, along the shaft axis
-  const stemProud = (plan.stem && plan.stem.proud) || 0;
-  const T = sub(Tc, mul(ax, stemProud)); // stem top (neck seat): proud = proximal of the cut face
+  const ps = plan.stem || {};
+  const fit = stemAxisFit(ctx, tCut, val(stem.length)) || (() => {
+    const sc = near(tCut + 6) || near(tCut);
+    return { p: sc ? sub(sc.centre, mul(ax, sc.t - tCut)) : add(M1.base, mul(ax, tCut)), dir: ax, n: 0 };
+  })();
   const wDir = ctx.canal.wDir, dDir = ctx.canal.dDir;
-  const stemGeom = { top: T, cut: Tc, proud: stemProud, axis: ax, wDir, dDir, length: val(stem.length), id: stem.id };
+  // stem frame: palmar and radial directions perpendicular to the fitted axis, then the hand adjustments
+  const pal0 = unit(perpTo(dDir, fit.dir));
+  let rad0 = unit(cross(fit.dir, pal0));
+  if (dot(rad0, frame.radial) < 0) rad0 = mul(rad0, -1);
+  const sax = unit(add(fit.dir, add(mul(rad0, Math.tan((ps.tiltR || 0) * RAD)), mul(pal0, Math.tan((ps.tiltP || 0) * RAD)))));
+  const Rrot = rotAxis(sax, (ps.rot || 0) * RAD);
+  const sPal = unit(mvec(Rrot, perpTo(pal0, sax))), sRad0 = unit(cross(sax, sPal));
+  const sRad = dot(sRad0, rad0) < 0 ? mul(sRad0, -1) : sRad0;
+  const cutP = add(M1.base, mul(ax, tCut)); // a point of the M1 cut plane (normal: the M1 axis)
+  let Tc = add(fit.p, add(mul(rad0, ps.offR || 0), mul(pal0, ps.offP || 0)));
+  Tc = sub(Tc, mul(sax, dot(sub(Tc, cutP), ax) / dot(sax, ax))); // back onto the cut plane, along the stem axis
+  const stemProud = ps.proud || 0;
+  const T = sub(Tc, mul(sax, stemProud)); // stem top (neck seat): proud = proximal of the cut face
+  const stemGeom = { top: T, cut: Tc, cutN: ax, proud: stemProud, axis: sax, wDir: sRad, dDir: sPal, radialU: sRad, palmarU: sPal, fitRad: rad0, fitPal: pal0, fitAxis: fit.dir, fitTiltDeg: angle(fit.dir, ax), length: val(stem.length), id: stem.id };
   // oblique volar-beak cut (technique step 2): from `beak.offset` mm palmar of the stem axis on the cut face, rising
   // distally at `beak.angle` degrees from the cut face; removes the palmar-proximal corner of the M1 base
   const bk = { offset: 3.5, angle: 45, on: true, ...(plan.beak || {}) };
@@ -183,8 +201,8 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   }
   // ── neck & head ──
   const off = (neck.offset || 0) * RAD;
-  const u = mvec(rotAxis(ax, (plan.neck.rot || 0) * RAD), dDir); // offset direction: M1 palmar, rotated by `rot`
-  const z = mul(ax, -1);
+  const u = mvec(rotAxis(sax, (plan.neck.rot || 0) * RAD), sPal); // offset direction: stem palmar, rotated by `rot`
+  const z = mul(sax, -1);
   const nv = unit(add(mul(z, Math.cos(off)), mul(u, Math.sin(off))));
   const Leff = val(neck.length) - PLAN_RULES.neckLossMm;
   const H = add(T, mul(nv, Leff)); // head centre, pre-op M1 coordinates
@@ -254,6 +272,38 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   res.neckCupAngle = angle(mul(nv, 1), a);
   res.resection = { tCut, m1RemainingMm: M1.length - tCut };
   return res;
+}
+
+/**
+ * Stem axis fitted to the canal: weighted least-squares line through the canal centres from 2 mm below the cut to
+ * the stem tip, each level weighted by 1 / (canal width × depth) so the snug diaphysis governs and the wide
+ * metaphysis barely counts. Returns { p: point on the M1 cut plane, dir: distal unit vector } or null.
+ */
+export function stemAxisFit(ctx, tCut, L) {
+  const M1 = ctx.id.M1, ax = M1.axis;
+  const pts = [];
+  for (const s of ctx.canal.sections) {
+    const c = s.ok && s.canal && (s.canalCentre || s.centre);
+    if (!c) continue;
+    const t = dot(sub(c, M1.base), ax);
+    if (t < tCut + 2 || t > tCut + L) continue;
+    pts.push({ t, c, w: 1 / Math.max(4, s.canal.w * s.canal.d) });
+  }
+  if (pts.length < 4) return null;
+  let W = 0, tm = 0; const cm = [0, 0, 0];
+  for (const q of pts) { W += q.w; tm += q.w * q.t; for (let i = 0; i < 3; i++) cm[i] += q.w * q.c[i]; }
+  tm /= W; for (let i = 0; i < 3; i++) cm[i] /= W;
+  let stt = 0; const g = [0, 0, 0];
+  for (const q of pts) { const dt = q.t - tm; stt += q.w * dt * dt; for (let i = 0; i < 3; i++) g[i] += q.w * dt * (q.c[i] - cm[i]); }
+  if (stt < 1e-6) return null;
+  let dir = unit(g);
+  if (dot(dir, ax) < 0) dir = mul(dir, -1);
+  const maxDeg = 15; // a canal fit further than this from the bone axis is noise: limit it
+  const ang = angle(dir, ax);
+  if (ang > maxDeg) dir = unit(add(mul(ax, Math.cos(maxDeg * RAD)), mul(unit(perpTo(dir, ax)), Math.sin(maxDeg * RAD))));
+  const P = add(M1.base, mul(ax, tCut));
+  const lam = dot(sub(P, cm), ax) / dot(dir, ax);
+  return { p: add(cm, mul(dir, lam)), dir, n: pts.length };
 }
 
 function cupCover(ctx, g) {

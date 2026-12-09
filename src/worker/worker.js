@@ -249,7 +249,7 @@ async function allMeshes(seg, id, p0) {
 function editsOf(plan, ev) {
   const id = S.id;
   const trap = { planes: [{ p: ev.cup.cut || ev.cup.rim, n: ev.cup.axis }], cavity: ev.cup, spheres: [], voxels: [] };
-  const m1 = { planes: [{ p: ev.stem.cut || ev.stem.top, n: ev.stem.axis.map((x) => -x) }], spheres: [], voxels: [] };
+  const m1 = { planes: [{ p: ev.stem.cut || ev.stem.top, n: (ev.stem.cutN || ev.stem.axis).map((x) => -x) }], spheres: [], voxels: [] };
   if (ev.beak) m1.planes.push({ p: ev.beak.p, n: ev.beak.n });
   const other = new Map();
   for (const e of plan.edits || []) {

@@ -34,8 +34,10 @@ export class PlanViewer {
     this.scene.add(this.key.target);
     this.controls = null;
     this._controlsFor(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), 300);
-    this.boneOpacity = 1;
+    this.boneOpacity = 0.35; // see-through by default: the implant is visible against the cortices
     this.gizmo = new THREE.Group();
+    this.gizmo.matrixAutoUpdate = false;
+    this._giz = null; // { spec, inner, picks, drag }
     this.root = new THREE.Group();
     this.scene.add(this.root);
     this.bones = new Map(); // label -> { mesh, role, orig geometry }
@@ -50,6 +52,11 @@ export class PlanViewer {
     this.needsRender = true;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     canvas.addEventListener('dblclick', (e) => { const h = this.hit(e); if (h && this.controls) { this.controls.target.copy(h.point); this.requestRender(); } });
+    // gizmo handles take the drag before the orbit controls see it (capture listeners run first at the target)
+    canvas.addEventListener('pointerdown', (e) => this._gizDown(e), { capture: true });
+    canvas.addEventListener('pointermove', (e) => this._gizMove(e));
+    canvas.addEventListener('pointerup', (e) => this._gizUp(e), { capture: true });
+    canvas.addEventListener('pointercancel', (e) => this._gizUp(e, true), { capture: true });
     canvas.addEventListener('pointerdown', (e) => { this._down = [e.clientX, e.clientY]; });
     canvas.addEventListener('pointerup', (e) => {
       if (!this._down || e.button !== 0) return;
@@ -97,6 +104,7 @@ export class PlanViewer {
   }
 
   render() {
+    this._gizSync();
     this.key.position.copy(this.camera.position);
     if (this.controls) this.key.target.position.copy(this.controls.target);
     this.renderer.render(this.scene, this.camera);
@@ -179,19 +187,195 @@ export class PlanViewer {
     return { kind: part || o.userData.kind, point: h.point };
   }
 
-  /** Highlight a component and draw its adjustment directions (arrows: world-space unit vectors with labels). */
-  setGizmo(kind, arrows = []) {
+  /**
+   * Select a component and show its adjustment handles.
+   * spec: { pivot: [x,y,z], followM1: bool, handles: [{ id, type: 'move' | 'turn', dir: [x,y,z], color }] }
+   * in pre-op coordinates (the M1 pose is applied when followM1). Dragging an arrow moves the component along `dir`,
+   * dragging a ring turns it about `dir` through the pivot; the component follows the pointer at once and
+   * onGizmoCommit(id, value) reports the result on release (mm for arrows, degrees for rings).
+   */
+  setGizmo(kind, spec = null) {
+    this._gizCancelPreview();
     dispose(this.gizmo, true);
+    this._giz = null;
     const tint = (g, on) => g && g.traverse((o) => { if (o.material && o.material.emissive) o.material.emissive.setHex(on ? 0x203a5a : 0x000000); });
     for (const g of this.fixedImplant.children) tint(g, kind === 'cup');
     for (const g of this.m1Group.children) if (g.userData && g.userData.kind === 'stem') tint(g, kind === 'stem' || kind === 'neck');
-    for (const a of arrows) {
-      const ar = new THREE.ArrowHelper(v3(a.dir).normalize(), v3(a.at), a.len || 9, a.color, 2.2, 1.4);
-      ar.traverse((o) => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 30; });
-      if (a.followM1) { ar.matrixAutoUpdate = true; this.m1Group.updateMatrixWorld(); ar.applyMatrix4(this.m1Group.matrix); }
-      this.gizmo.add(ar);
+    if (kind && spec && spec.handles && spec.handles.length) {
+      const inner = new THREE.Group();
+      inner.matrixAutoUpdate = false;
+      const picks = [];
+      const mat = (c) => new THREE.MeshBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: 0.95 });
+      const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+      for (const h of spec.handles) {
+        const g = new THREE.Group();
+        const m = mat(h.color);
+        if (h.type === 'move') {
+          // double-ended arrow along +Y, unit length 1 (scaled to the screen in _gizSync)
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 10), m);
+          const c1 = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.28, 16), m); c1.position.y = 0.95;
+          const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.28, 16), m); c2.position.y = -0.95; c2.rotation.x = Math.PI;
+          const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 2.2, 8), pickMat);
+          g.add(shaft, c1, c2, pick);
+          g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v3(h.dir).normalize());
+          pick.userData.handle = h; picks.push(pick);
+        } else {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(h.r || 0.78, 0.025, 8, 64), m);
+          const pick = new THREE.Mesh(new THREE.TorusGeometry(h.r || 0.78, 0.11, 6, 48), pickMat);
+          g.add(ring, pick);
+          g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v3(h.dir).normalize());
+          pick.userData.handle = h; picks.push(pick);
+        }
+        g.traverse((o) => { o.renderOrder = 40; });
+        g.userData.handle = h;
+        inner.add(g);
+      }
+      this.gizmo.add(inner);
+      this._giz = { kind, spec, inner, picks, drag: null, D: new THREE.Matrix4() };
     }
     this.requestRender();
+  }
+
+  /** Keep the gizmo on its component (M1 pose) and at a constant size on screen. */
+  _gizSync() {
+    const G = this._giz;
+    if (!G) return;
+    this.m1Group.updateMatrix();
+    if (G.spec.followM1) this.gizmo.matrix.copy(this.m1Group.matrix); else this.gizmo.matrix.identity();
+    this.gizmo.matrixWorldNeedsUpdate = true;
+    const P = v3(G.spec.pivot);
+    const Pw = P.clone().applyMatrix4(this.gizmo.matrix);
+    const s = Math.max(3, this.camera.position.distanceTo(Pw) * 0.055); // ~10% of the view height
+    const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(new THREE.Matrix4().makeScale(s, s, s));
+    G.inner.matrix.copy(G.D).multiply(M);
+    G.inner.matrixWorldNeedsUpdate = true;
+    // an arrow pointing at the viewer collapses to a dot over the other handles: hide it until the view turns
+    const view = Pw.clone().sub(this.camera.position).normalize();
+    for (const g of G.inner.children) {
+      const h = g.userData.handle;
+      if (!h || h.type !== 'move') continue;
+      const k = v3(h.dir).normalize().transformDirection(this.gizmo.matrix);
+      g.visible = Math.abs(k.dot(view)) < 0.95;
+    }
+  }
+
+  _gizRay(e) {
+    const G = this._giz;
+    if (!G || !this.gizmo.visible) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    this._gizSync();
+    this.gizmo.updateMatrixWorld(true);
+    return rc.intersectObjects(G.picks.filter((p) => p.parent.visible), false)[0] || null;
+  }
+
+  _px(v) { // world point -> canvas pixels
+    const rect = this.canvas.getBoundingClientRect();
+    const p = v.clone().project(this.camera);
+    return new THREE.Vector2(((p.x + 1) / 2) * rect.width, ((1 - p.y) / 2) * rect.height);
+  }
+
+  _gizDown(e) {
+    if (e.button !== 0) return;
+    const h = this._gizRay(e);
+    if (!h) return;
+    const G = this._giz, hd = h.object.userData.handle;
+    e.stopImmediatePropagation(); e.preventDefault();
+    this._down = null;
+    if (this.controls) this.controls.enabled = false;
+    this.canvas.setPointerCapture(e.pointerId);
+    const Mw = this.gizmo.matrix;
+    const P = v3(G.spec.pivot), Pw = P.clone().applyMatrix4(Mw);
+    const kW = v3(hd.dir).normalize().transformDirection(Mw);
+    // pixels per unit of the handle's motion: per mm along an arrow, per radian round a ring
+    let rate;
+    if (hd.type === 'move') rate = this._px(Pw.clone().add(kW)).sub(this._px(Pw));
+    else {
+      const q = h.point.clone(), r = q.clone().sub(Pw);
+      const tang = kW.clone().cross(r);
+      rate = this._px(q.clone().addScaledVector(tang, 0.01)).sub(this._px(q)).multiplyScalar(100);
+    }
+    // a handle seen end-on would turn a few pixels into a large move: limit the gain to ~3x the face-on rate
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const faceOn = this._px(Pw.clone().add(right)).sub(this._px(Pw)).length() * (hd.type === 'move' ? 1 : h.point.distanceTo(Pw));
+    // and keep it fine enough for implant work when zoomed out: >= 12 px per mm, >= 4 px per degree
+    const minRate = Math.max(0.35 * faceOn, hd.type === 'move' ? 12 : 4 * (180 / Math.PI));
+    if (rate.length() > 1e-6 && rate.length() < minRate) rate.setLength(minRate);
+    G.drag = { hd, x0: e.clientX, y0: e.clientY, rate, value: 0, P, pointerId: e.pointerId };
+    this._gizPreviewTargets();
+    if (this.onGizmoStart) this.onGizmoStart(hd);
+  }
+
+  _gizMove(e) {
+    const G = this._giz;
+    if (!G) return;
+    if (!G.drag) { // hover feedback
+      const h = this._down ? null : this._gizRay(e);
+      this.canvas.style.cursor = h ? 'grab' : '';
+      return;
+    }
+    const d = G.drag, r = d.rate, rr = r.lengthSq();
+    if (rr < 0.04) return; // the handle points at the viewer: no usable screen direction
+    const dm = new THREE.Vector2(e.clientX - d.x0, e.clientY - d.y0);
+    let v = dm.dot(r) / rr; // mm, or radians for a ring
+    if (d.hd.type === 'turn') v *= 180 / Math.PI;
+    if (e.shiftKey) v *= 0.2; // fine adjustment
+    const step = d.hd.type === 'turn' ? 1 : 0.1;
+    v = Math.round(v / step) * step;
+    if (v === d.value) return;
+    d.value = v;
+    const k = v3(d.hd.dir).normalize();
+    if (d.hd.type === 'move') G.D.makeTranslation(k.x * v, k.y * v, k.z * v);
+    else {
+      const R = new THREE.Matrix4().makeRotationAxis(k, (v * Math.PI) / 180);
+      G.D.makeTranslation(d.P.x, d.P.y, d.P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-d.P.x, -d.P.y, -d.P.z));
+    }
+    for (const t of G.preview || []) { t.obj.matrix.multiplyMatrices(G.D, t.orig); t.obj.matrixWorldNeedsUpdate = true; }
+    this.canvas.style.cursor = 'grabbing';
+    if (this.onGizmoDrag) this.onGizmoDrag(d.hd, v);
+    this.requestRender();
+  }
+
+  _gizUp(e, cancel = false) {
+    const G = this._giz;
+    if (!G || !G.drag) return;
+    e.stopImmediatePropagation();
+    const d = G.drag;
+    G.drag = null;
+    try { this.canvas.releasePointerCapture(d.pointerId); } catch { /* already released */ }
+    if (this.controls) this.controls.enabled = true;
+    this.canvas.style.cursor = '';
+    this._down = null;
+    if (cancel || !d.value) {
+      this._gizCancelPreview(); this.requestRender();
+      // a press on a handle without moving is a click: select the component under the pointer (handles can cover it)
+      if (!cancel && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4 && this.pickImplants) {
+        const imp = this.hitImplant(e);
+        if (imp && this.onPickImplant) this.onPickImplant(imp, e);
+      }
+      return;
+    }
+    // keep the preview until the re-evaluated plan replaces the meshes
+    if (this.onGizmoCommit) this.onGizmoCommit(d.hd, d.value);
+  }
+
+  /** Objects that follow a drag: the selected component (the neck alone when the neck is selected). */
+  _gizPreviewTargets() {
+    const G = this._giz, out = [];
+    const stem = this.m1Group.children.find((c) => c.userData && c.userData.kind === 'stem');
+    const objs = G.kind === 'cup' ? this.fixedImplant.children : G.kind === 'neck' ? (stem ? stem.children.filter((c) => c.userData && c.userData.part === 'neck') : []) : stem ? [stem] : [];
+    for (const o of objs) { o.updateMatrix(); o.matrixAutoUpdate = false; out.push({ obj: o, orig: o.matrix.clone() }); }
+    G.preview = out;
+  }
+
+  _gizCancelPreview() {
+    const G = this._giz;
+    if (!G) return;
+    for (const t of G.preview || []) { t.obj.matrix.copy(t.orig); t.obj.matrixWorldNeedsUpdate = true; }
+    G.preview = null;
+    G.D.identity();
   }
 
   /** Show the plan: resected bones, components, ghosts of the removed bone. */
@@ -307,8 +491,10 @@ export class PlanViewer {
     const old = this.renderer.getSize(new THREE.Vector2());
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    const gv = this.gizmo.visible; this.gizmo.visible = false; // no handles in the report
     this.render();
     const url = this.canvas.toDataURL('image/jpeg', 0.9);
+    this.gizmo.visible = gv;
     this.renderer.setSize(old.x, old.y, false);
     this.camera.aspect = old.x / old.y; this.camera.updateProjectionMatrix();
     this.render();

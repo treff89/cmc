@@ -16,7 +16,7 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
 2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile (cortical inner width every 1 mm).
 3. **Automatic plan (TOUCH defaults).**
    - Cup: 9 mm conical, centred in the trapezium, oriented per Brauns 2019. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
-   - Stem: the largest size that fills ≤ 94% of the canal (width and depth), seated flush with the M1 cut.
+   - Stem: the largest size that fills ≤ 94% of the canal (width and depth), seated flush with the M1 cut. Its axis is fitted to the canal centreline (midway between the endosteal walls) over the stem's length, not to the whole-bone axis, so it sits centred in the canal.
    - Neck: 15° offset, with its length chosen for the length target.
    - Resection: the M1 base cut perpendicular to its axis, plus a volar beak cut.
 4. **Manual adjustment.**
@@ -26,7 +26,9 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - The M1 resection level, separately from how proud the stem stands above it.
    - The beak cut.
 
-   The 3D view updates live and shows the removed bone as a ghost. **Click a component** (cup, stem or neck) to open its adjustment menu; arrows in the view show each direction. *See-through bones* shows the implant against the cortices.
+   - Stem shift, tip tilt and rotation away from the fitted canal axis (*Centre in canal* undoes them).
+
+   The 3D view updates live and shows the removed bone as a ghost. Bones start see-through, so the implant shows against the cortices (toggle *See-through bones*). **Click a component** (cup, stem or neck) to get handles in the view: drag an arrow to move it or a ring to turn it; the component follows the mouse and the plan updates on release. The stem has six handles (three shifts, two tilts, rotation), the cup five (it is symmetric about its axis), the neck one (offset rotation). The same adjustments are available as buttons in the menu that opens.
 5. **Checks.**
    - Cup containment and the thinnest bone wall.
    - Trapezium remaining under the cup pole.
