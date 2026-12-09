@@ -22,7 +22,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return e;
 };
-const fmt = (v, d = 1, unit = '') => (Number.isFinite(v) ? `${v.toFixed(d)}${unit}` : '—');
+const fmt = (v, d = 1, unit = '') => (Number.isFinite(v) ? `${(Math.round(v * 10 ** d) / 10 ** d + 0).toFixed(d)}${unit}` : '—'); // + 0: no "-0"
 const sgn = (v, d = 1, unit = ' mm') => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(d)}${unit}` : '—');
 
 const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })));
@@ -439,7 +439,7 @@ function renderChecks(P) {
       el('span', { class: 'k' }, 'Bone wall < 1 mm'), el('span', { class: `v ${cov.thinPct > 15 ? 'warn' : ''}` }, fmt(cov.thinPct, 0, '%')),
       el('span', { class: 'k' }, 'Cup centre to distal-surface centre'), el('span', { class: `v ${ev.cupToDastMm > 3 ? 'warn' : ''}` }, fmt(ev.cupToDastMm, 1, ' mm')),
       el('span', { class: 'k' }, 'Cup tilt (radial / dorsal)'), el('span', { class: 'v' }, ev.cupInc ? `${fmt(ev.cupInc.ru, 0, '°')} / ${fmt(ev.cupInc.dp, 0, '°')} vs ${ev.cupInc.ref}` : '—'),
-      el('span', { class: 'k' }, 'Trapezium under the cup pole'), el('span', { class: `v ${ev.poleToSttMm < 2 ? 'bad' : ''}` }, fmt(ev.poleToSttMm, 1, ' mm')),
+      el('span', { class: 'k' }, ev.poleToSttAlongAxis ? 'Trapezium beyond the cup pole (along its axis)' : 'Trapezium under the cup pole (to the STT joint)'), el('span', { class: `v ${ev.poleToSttMm < 2 ? 'bad' : ''}` }, fmt(ev.poleToSttMm, 1, ' mm')),
       el('span', { class: 'k' }, `Stem ${ev.ids.stem}: canal fill`), el('span', { class: `v ${ev.stemFill && ev.stemFill.fill > 1.08 ? 'bad' : ''}` }, ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'),
       el('span', { class: 'k' }, 'TRAST angle / M2 facet'), el('span', { class: `v ${an.trastAngle >= 35 ? 'warn' : ''}` }, `${fmt(an.trastAngle, 0, '°')} / ${fmt(an.m2facetMm, 1, ' mm')}`),
       el('span', { class: 'k' }, 'Pre-op subluxation of M1'), el('span', { class: 'v' }, fmt(an.subluxationMm, 1, ' mm')))));
@@ -695,7 +695,7 @@ async function buildReport() {
       ['Stem', `size ${stem.id} (length ${val(stem.length)} mm${stem.length.prov !== 'published' ? ', ' + stem.length.prov : ''})`],
       ['Neck', `${neck.label}, offset rotation ${plan.neck.rot || 0}°`],
       ['M1 resection', `${plan.m1Cut.t.toFixed(1)} mm from the base, perpendicular to the M1 axis; volar beak cut ${plan.beak && plan.beak.on === false ? 'no' : 'yes'}`],
-      ['Cup tilt', ev.cupInc ? `${ev.cupInc.ru.toFixed(0)}° radial, ${ev.cupInc.dp.toFixed(0)}° dorsal (vs ${ev.cupInc.ref})` : '—'],
+      ['Cup tilt', ev.cupInc ? `${fmt(ev.cupInc.ru, 0)}° radial, ${fmt(ev.cupInc.dp, 0)}° dorsal (vs ${ev.cupInc.ref})` : '—'],
       ['Cup shift / depth', `${plan.cup.shiftR} mm radial, ${plan.cup.shiftP} mm palmar, depth ${plan.cup.depth} mm`],
     ]);
     doc.heading('Length and checks', 13);
@@ -706,7 +706,7 @@ async function buildReport() {
       ['Lateral translation (reduction)', fmt(ev.length.lateralMm, 1, ' mm')],
       ['Cup inside the trapezium', fmt(100 - ev.cupCover.outsidePct, 0, '%'), ev.cupCover.outsidePct > 5 ? 'bad' : null],
       ['Cup centre to distal-surface centre', fmt(ev.cupToDastMm, 1, ' mm')],
-      ['Trapezium under the cup pole', fmt(ev.poleToSttMm, 1, ' mm'), ev.poleToSttMm < 2 ? 'bad' : null],
+      [ev.poleToSttAlongAxis ? 'Trapezium beyond the cup pole (cup axis)' : 'Trapezium under the cup pole (to STT)', fmt(ev.poleToSttMm, 1, ' mm'), ev.poleToSttMm < 2 ? 'bad' : null],
       ['Stem canal fill', ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'],
       ...(st.rom ? [['Functional envelope free of impingement', fmt(st.rom.envelopeFreePct, 0, '%'), st.rom.envelopeFreePct < 70 ? 'bad' : st.rom.envelopeFreePct < 90 ? 'warn' : null]] : []),
     ]);
@@ -721,8 +721,8 @@ async function buildReport() {
     doc.page();
     doc.heading('3D plan', 13);
     doc.images2(a, b, { captionA: 'Palmar view', captionB: 'Radial view' });
-    if (st.rom) { const rm = jpegOf(RomMap.render(st.rom, st.pose)); doc.heading('Range of motion and impingement', 13); doc.image(rm, { maxH: 260, w: 330, caption: 'Green: free; red: bone impingement; orange: implant on bone; purple: neck–cup contact. Dashed: assumed functional envelope.' }); }
-    if (st.xr && st.xr.fromCT) { img2d.draw(); doc.heading('CT-derived radiograph', 13); doc.image(img2d.snapshot(), { maxH: 300, w: 260 }); }
+    if (st.rom) { const rm = jpegOf(RomMap.render(st.rom, st.pose)); doc.ensure(300); doc.heading('Range of motion and impingement', 13); doc.image(rm, { maxH: 260, w: 330, caption: 'Green: free; red: bone impingement; orange: implant on bone; purple: neck–cup contact. Dashed: assumed functional envelope.' }); }
+    if (st.xr && st.xr.fromCT) { img2d.draw(); doc.ensure(330); doc.heading('CT-derived radiograph', 13); doc.image(img2d.snapshot(), { maxH: 300, w: 260 }); }
     if (was !== st.view) setView(was);
     doc.page(); doc.heading('Technique reminders', 12);
     for (const t of sys.technique) doc.para(`• ${t}`, { size: 9.5 });

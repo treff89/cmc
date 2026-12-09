@@ -217,6 +217,14 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
     const pole = sub(rim, mul(a, val(cup.h)));
     res.poleToSttMm = dot(sub(pole, art.past.c), ctx.nRef);
     if (res.poleToSttMm < 2) warnings.push(`Only ${Math.max(0, res.poleToSttMm).toFixed(1)} mm of trapezium between the cup pole and the scaphotrapezial joint.`);
+  } else if (ctx.solid && ctx.solid.trapezium) {
+    // facet not found: bone left beyond the pole along the cup axis, up to where it leaves the trapezium
+    const pole = sub(rim, mul(a, val(cup.h))), T = ctx.solid.trapezium;
+    let t = 0;
+    while (t < 25 && T.inside(sub(pole, mul(a, t + 0.25)))) t += 0.25;
+    res.poleToSttMm = t;
+    res.poleToSttAlongAxis = true;
+    if (t < 2) warnings.push(`Only ${t.toFixed(1)} mm of trapezium beyond the cup pole along the cup axis.`);
   }
   if (art.trastAngle >= 35) notes.push(`TRAST angle ${art.trastAngle.toFixed(0)}° (≥35°): higher risk of perforating the trapezium toward the trapezoid (Van Royen 2024).`);
   if (art.m2facetMm != null && art.m2facetMm < 5) notes.push(`Small M2 facet on the trapezium (${art.m2facetMm.toFixed(1)} mm < 5 mm): higher perforation risk (Van Royen 2024).`);

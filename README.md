@@ -69,6 +69,23 @@ Two de-identified cases with known TOUCH implants, each with pre-op CT, pre-op r
 | 1 | C9 cup, stem 0, S 15° neck | C9, stem 0, S 15° |
 | 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, S 15° (M = +2 mm, i.e. lengthening ~3 mm; the arch suggests a pre-op shortening) |
 
+## Testing
+
+- **Unit tests** (`npm test`): implant catalogue and provenance, cup profiles, stem taper, neck geometry, 2D templating arithmetic, angle round-trips, arch deficit, cup cavity distance, and PDF structure (xref offsets).
+- **End-to-end** in headless Chromium:
+  - Both reference cases: segmentation, identification, auto plan, motion map, CT-derived radiograph, PDF, plan JSON save and reload.
+  - Real pre-op radiographs in X-ray mode: on case 2 the automatic stem was XS, matching the implant used.
+- **Edge cases** (public CTs from the NCI Imaging Data Commons; TCIA collections Soft-tissue-Sarcoma, CMB-MML, EAY131; not redistributed here):
+  - Large scans trigger the thumb picker: both hands above the head on a PET/CT, both feet, a femur.
+  - On the coarse 3.3 mm PET/CT the app falls back to manual bone identification.
+  - A deliberately picked first metatarsal is rejected as "unlike a thumb".
+- **Input errors:** non-DICOM files, a truncated DICOM, a 3-slice series, a foreign JSON, a PNG without calibration (two-point calibration), and degenerate landmark placement.
+- **Implant geometry check:** a published post-operative case with known sizes (stem 1, M 15° neck, C9 cup; CC BY 4.0) confirmed the stem-1 length to within 1 mm.
+
+## Large scans
+
+When the bony region is larger than a single hand (two hands, a whole arm, feet...), the app shows a bone projection and asks you to click the thumb base. Only a 150 mm cube around that point is analysed, which keeps the analysis fast and picks the right thumb.
+
 ## Development
 
 ```

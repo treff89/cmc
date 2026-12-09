@@ -4,7 +4,8 @@
 const A4 = [595.28, 841.89];
 
 function esc(s) {
-  const map = { '–': '-', '—': '-', '’': "'", '‘': "'", '“': '"', '”': '"', '…': '...', '≥': '>=', '≤': '<=', '±': '+/-', '×': 'x', '→': '->', '·': '-', '°': '°' };
+  // WinAnsiEncoding positions for typographic characters outside Latin-1; others fall back to ASCII look-alikes
+  const map = { '•': '\x95', '–': '\x96', '—': '\x97', '’': '\x92', '‘': '\x91', '“': '\x93', '”': '\x94', '…': '\x85', '≥': '>=', '≤': '<=', '→': '->', '−': '-', 'Ï': 'Ï', '€': '\x80' };
   let out = '';
   for (const ch of String(s)) {
     const c = map[ch] != null ? map[ch] : ch;
@@ -54,6 +55,9 @@ export class PdfDoc {
     this.y -= gap;
     return this.y;
   }
+
+  /** Start a new page unless `h` points of space remain (keeps a heading with the image that follows). */
+  ensure(h) { if (this.y - h < 60) this.page(); }
 
   heading(s, size = 14) { if (this.y < 90) this.page(); this.y -= 4; this.para(s, { size, bold: true, gap: 6 }); }
 
