@@ -143,13 +143,13 @@ export class PlanViewer {
   }
 
   /** Point the camera from the palmar side with distal up, framing M1 and the trapezium. */
-  frameView(dir = 'palmar') {
+  frameView(dir = 'palmar', dist = 260) {
     const a = this.case;
     if (!a || !a.frame) { this.fitAll(); return; }
     const f = a.frame;
     const c = a.M1 ? v3(a.M1.base).lerp(v3(a.M1.head), 0.25) : new THREE.Vector3();
     const look = dir === 'radial' ? v3(f.radial) : dir === 'dorsal' ? v3(f.palmar).negate() : dir === 'distal' ? v3(f.distal) : v3(f.palmar);
-    this._controlsFor(c, look, dir === 'distal' ? v3(f.palmar) : v3(f.distal), 260);
+    this._controlsFor(c, look, dir === 'distal' ? v3(f.palmar) : v3(f.distal), dist);
   }
 
   fitAll() {
@@ -460,11 +460,11 @@ export class PlanViewer {
    * hidden), or the stem/neck with the metacarpal moved apart to its pre-op place (trapezium side hidden). null shows
    * everything and reduces the joint again.
    */
-  setIsolate(kind) {
+  setIsolate(kind, animate = true) {
     const k = kind || null;
     if (k === this.isolate) return;
     this.isolate = k;
-    this.applyMode(true);
+    this.applyMode(animate);
   }
 
   applyMode(animate = false) {

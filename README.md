@@ -12,7 +12,10 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
 
 ### From a hand/wrist CT (DICOM)
 
-1. **Segmentation.** Bones are separated automatically (valley detection plus a watershed with shape-aware merging and splitting). The tool then identifies M1, the trapezium, M2, M3, the trapezoid and the scaphoid, and the side. *Fix bones* lets you re-assign M1 or trapezium pieces by clicking.
+1. **Segmentation.** Bones are separated automatically (valley detection plus a watershed with shape-aware merging and splitting). The tool then identifies M1, the trapezium, M2, M3, the trapezoid and the scaphoid, and the side. *Fix bones* lets you re-assign M1 or trapezium pieces by clicking. The tool asks rather than plans when the result is not a plausible thumb:
+   - M1 longer than 62 mm or shorter than 33 mm;
+   - M1 more than 0.92 of M2's length;
+   - a "trapezium" touching neither the scaphoid nor the trapezoid. Without this check, a fused thumb's finger ray was taken for it.
 2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile (cortical inner width every 1 mm).
 3. **Automatic plan (TOUCH defaults).**
    - Cup: 9 mm conical, centred in the trapezium. It is aimed close to parallel with the proximal (scaphotrapezial) articular surface: 80% the PAST normal, 20% the distal surface normal, within the Brauns 2019 limits. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
@@ -29,20 +32,25 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - Stem shift, tip tilt and rotation away from the fitted canal axis (*Centre in canal* undoes them).
 
    The 3D view updates live and shows the removed bone as a ghost. Bones start see-through, so the implant shows against the cortices (toggle *See-through bones*). **Click a component** (cup, stem or neck) to get handles in the view: drag an arrow to move it or a ring to turn it; the component follows the mouse and the plan updates on release. The stem has six handles (three shifts, two tilts, rotation), the cup five (it is symmetric about its axis), the neck one (offset rotation). The same adjustments are available as buttons in the menu that opens.
-5. **Checks.**
+5. **CT sections.** Four oblique CT slices, shown in the side panel and the PDF:
+   - the cup in the trapezium, along the cup axis (AP and lateral);
+   - the stem in the M1, along the stem (AP and lateral).
+
+   The planned cuts are drawn on them. Surgeons can check bone stock, screw tracks and stem fit as on a film. A wrong identification is also obvious at a glance.
+6. **Checks.**
    - Cup containment and the thinnest bone wall.
    - Trapezium remaining under the cup pole.
    - Canal fill.
    - Cup tilt relative to the scaphotrapezial surface.
    - Lengthening versus the target, with warnings.
-6. **Dynamic impingement.** The thumb is taken through radial × palmar abduction, with pronation coupled to opposition. Every pose is tested for:
+7. **Dynamic impingement.** The thumb is taken through radial × palmar abduction, with pronation coupled to opposition. Every pose is tested for:
    - bone-on-bone impingement;
    - implant-on-bone impingement;
    - neck-on-cup contact (the mobility cone).
 
    The map shows which bone blocks each position, how much of an editable functional envelope is free, and where the contacts are. Opening the Motion tab plays the thumb automatically: a loop around the functional envelope, then a wider loop toward the limits, with contacts shown live. Click the map to stop at a position.
-7. **Osteophytes.** Remove bone with a brush, or let *auto-trim* remove exactly what blocks the functional envelope.
-8. **Length.**
+8. **Osteophytes.** Remove bone with a brush, or let *auto-trim* remove exactly what blocks the functional envelope.
+9. **Length.**
    - Post-op lengthening of the thumb column, with a warning beyond +2 mm of the target.
    - Pre-op shortening from the M1–M2 arch (Duché & Trabelsi 2022) and the Ledoux M1/M2 ratio, measured on a **simulated AP radiograph**. Before projecting, the CT thumb is moved rigidly to the radiographic position: 45° radial abduction, in the plane of the palm (adjustable). The rotations follow the joint's two axes (Hollister 1992), so a collapsed or subluxed M1 base stays where the CT shows it. All landmarks, including the four arch points, are placed automatically and can be dragged.
 
@@ -63,7 +71,7 @@ Both are generated locally.
 
 See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimension is tagged *published*, *measured* or *estimated*, and the app shows the tag.
 
-9. **CMC1 fusion takedown** (tick *CMC1 fusion* on the first page).
+10. **CMC1 fusion takedown** (tick *CMC1 fusion* on the first page).
    - The fused M1 + trapezium block is found: it is the long bone carrying the fixation hardware, or it can be clicked.
    - Osteotomy 1 (trapezium side) goes through the old joint line. The line is found where the block's cross-section falls fastest from the trapezium to the M1 base.
    - The M1 is usually fused at an angle to the trapezium (65° to the PAST in case 4). So the cut is first squared to the M1 shaft, then turned halfway toward parallel with the PAST. This lets the cup sit parallel to the PAST without losing much M1.
@@ -71,8 +79,11 @@ See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimen
    - An optional wafer takes out more fusion mass when the thumb would be too long.
    - The cut faces become the joint surfaces for the plan. Lengthening is measured against the fused thumb.
    - Click the cut plane (or *Place in 3D*) to move or tilt it with handles or buttons. This is done on the fused pre-op bones with the old hardware shown; each change re-cuts the block and keeps the implant choices.
-   - Old screw tracks within 1 mm of the cup bed or the stem are flagged.
-10. **Metal** (tick *Remove metal*; ticked automatically with a fusion).
+   - Each cut gets a **cutting guide**: where osteotomy 1 leaves the dorsal, palmar, radial and ulnar cortex, measured from the MP joint (the tip of the M1 head). The guide also gives the M1 left after osteotomy 2. These references can be found in theatre; the old joint line cannot.
+   - Old screw tracks within 1 mm of the cup bed or the stem are flagged as a share of the cup or stem surface.
+   - The PDF adds a pre-op view of the fused bones with the cut plane and hardware, and a takedown sequence built from the plan.
+   - A CMC1 that looks fused or fixed is detected when planned without the tickbox: hardware at the thumb base, or bones that cannot be identified in a scan with metal. A card then offers to re-plan it as a takedown.
+11. **Metal** (tick *Remove metal*; ticked automatically with a fusion).
     - Metal (≥ 2600 HU) never belongs to a bone.
     - The bright halo round plates and screws (blooming, partial volume) would otherwise stay on the bone as a crust in the shape of the plate. It is cut out to 0.7 mm, then given back wherever it continues the bone outside the halo (a conditional dilation, no further than the halo is wide).
     - Bone up to a screw thread is kept, but a plate's halo in soft tissue is not. Fixed-margin removal takes away the bone next to the screws as well.

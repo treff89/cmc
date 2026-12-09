@@ -164,6 +164,8 @@ export function stemFits(ctx, sys, tCut) {
       const sec = at(tCut + s);
       if (!sec || sec.t < tCut + s - 1.5) { beyond = true; break; }
       const ss = stemSection(st, s);
+      // the canal closes (subchondral bone of the head) before the tip: the stem is too long here, not too wide
+      if (s > L / 2 && sec.canal && (sec.canal.w < 2 || sec.canal.d < 2)) { beyond = true; break; }
       const cw = sec.canal ? sec.canal.w : Math.max(2, sec.outer.w - 3), cd = sec.canal ? sec.canal.d : Math.max(2, sec.outer.d - 3);
       const f = Math.max(ss.w / cw, ss.d / cd);
       if (f > fill) { fill = f; where = s; }

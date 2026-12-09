@@ -294,10 +294,20 @@ export function identifyBones(seg, opts = {}) {
     if (!opts.m1Label) return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
     out.warnings.push(msg);
   }
+  // A trapezium meets the scaphoid or the trapezoid. When neither is found next to it, the "thumb" found is most
+  // likely a finger ray (a fused or operated thumb is missed and a phalanx taken instead): ask rather than plan.
+  if (!opts.m1Label && !opts.trapLabel && !out.ids.trapezoid && !out.ids.scaphoid) {
+    const msg = 'The bone taken as the trapezium touches neither the scaphoid nor the trapezoid, so the thumb was probably not recognised (a fused CMC1, previous surgery or an unusual position?). Click the thumb metacarpal and the trapezium to identify them' + (opts.fusion ? '.' : ', or plan a fusion takedown if the joint is fused.');
+    return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
+  }
+  if (!opts.m1Label && !opts.trapLabel && M1.length < HAND_LIMITS.m1MinMm) {
+    const msg = `The bone taken as the thumb metacarpal is only ${M1.length.toFixed(0)} mm long (adult thumb metacarpal 40-55 mm): probably a phalanx. Click the thumb metacarpal to choose it yourself.`;
+    return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
+  }
   return out;
 }
 
-export const HAND_LIMITS = { m1MaxMm: 62, m1m2MaxRatio: 0.92 };
+export const HAND_LIMITS = { m1MaxMm: 62, m1m2MaxRatio: 0.92, m1MinMm: 33 };
 
 /** Articular surfaces and derived trapezium measures. */
 export function articularAnatomy(seg, id) {

@@ -23,10 +23,11 @@ import { ctArch } from '../cmc/length.js';
 import { boneMesh } from '../cmc/mesh.js';
 import { buildObstacles, movingBody, romSweep, kinContext, sweptTrim, poseContacts } from '../cmc/kinematics.js';
 import { drr } from '../cmc/drr.js';
+import { planSections, cortexExits } from '../cmc/sections.js';
 import { apPose, AP_DEFAULTS } from '../cmc/apview.js';
 import { focusVolume } from '../core/focus.js';
 import { findROI } from '../core/resample.js';
-import { indexToWorld, len3 } from '../core/affine.js';
+import { indexToWorld, worldToIndex, len3 } from '../core/affine.js';
 
 // A bony region longer than BIG_LONG_MM, or wider than BIG_WIDE_MM in a second direction, is more than one hand/wrist
 // (a hand with spread fingers reaches ~210 x 60 x 120 mm): ask where the thumb is.
@@ -213,6 +214,23 @@ async function fusionPlan(ids, p0, keep = null) {
   }, transfer);
 }
 
+/** Fusion takedown: where the osteotomy and the M1 squaring cut leave the cortex, from the M1 head tip (MP joint). */
+function cutGuide(ev, plan) {
+  const F = S.fusion, seg = S.seg, M1 = S.id.M1, g = seg.grid, [nx, ny, nz] = g.dims;
+  const lab = seg.labelsOrig, ids = new Set([F.block]);
+  const inBone = (p) => {
+    const [fi, fj, fk] = worldToIndex(g, p), i = Math.round(fi), j = Math.round(fj), k = Math.round(fk);
+    return i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && ids.has(lab[i + nx * (j + ny * k)]);
+  };
+  const o = plan.fusion || F.ost;
+  const ost1 = cortexExits(inBone, o, M1.base, M1.axis, M1.head, S.id.frame);
+  const cutP = add3(M1.base, M1.axis.map((x) => x * plan.m1Cut.t));
+  return { ost1, m1LeftMm: dot3(sub3(M1.head, cutP), M1.axis), gapMm: o.gap || 0 };
+}
+const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
 function fusionSummary() {
   const F = S.fusion, M1 = S.id.M1, art = S.art;
   if (!F) return null;
@@ -266,7 +284,7 @@ async function identifyAndPlan(ids, p0) {
   if (!id.ok) {
     // still show the bones so the user can pick M1 and the trapezium by hand
     const meshes = await allMeshes(seg, null, p0);
-    post({ type: 'analyzed', payload: { ok: false, warnings: id.warnings, meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+    post({ type: 'analyzed', payload: { ok: false, warnings: id.warnings, meshes: meshes.list, bones: boneList(seg, null), metal: metalSummary(), fusionHint: fusionHint(seg, null) } }, meshes.transfer);
     return;
   }
   const art = articularAnatomy(seg, id);
@@ -288,8 +306,30 @@ async function identifyAndPlan(ids, p0) {
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
       plan, arch: archPayload(arch),
       drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
+      metal: metalSummary(), fusionHint: fusionHint(seg, id),
     },
   }, transfer);
+}
+
+/**
+ * Planned as a native joint, but is the CMC1 fused? Metal at the thumb base (within 15 mm of the M1 base), or
+ * metal when the bones could not be identified, suggests a previous arthrodesis or fixation: the page offers to plan
+ * a takedown. Returns { mm3 } of metal near the base, or null.
+ */
+function fusionHint(seg, id) {
+  const core = seg.metalCore;
+  if (!core) return null;
+  const vox = seg.grid.voxel ** 3;
+  if (!id || !id.ok) return seg.metalVoxels * vox > 30 ? { mm3: seg.metalVoxels * vox, unidentified: true } : null;
+  const g = seg.grid, [nx, ny] = g.dims, b = id.M1.base;
+  let n = 0;
+  for (let i = 0; i < core.length; i++) {
+    if (!core[i]) continue;
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    const p = indexToWorld(g, x, y, z);
+    if ((p[0] - b[0]) ** 2 + (p[1] - b[1]) ** 2 + (p[2] - b[2]) ** 2 < 225) n++;
+  }
+  return n * vox > 15 ? { mm3: n * vox } : null;
 }
 
 /**
@@ -445,9 +485,15 @@ function evaluate(plan, seq) {
   if (S.seg.metalCore) {
     const hw = metalNear(S.seg, ev, 1.0);
     out.hardware = hw;
-    if (hw.cupPct >= 2) out.warnings = [...out.warnings, `Old screw tracks or plate lie within 1 mm of ${hw.cupPct.toFixed(0)}% of the cup bed: once the hardware is out the cup may sit over screw holes; check the bone stock there (graft, or move the cup).`];
+    if (hw.cupPct >= 2) out.warnings = [...out.warnings, `Old screw tracks or plate lie within 1 mm of ${hw.cupPct.toFixed(0)}% of the cup bed: once the hardware is out the cup sits over screw holes. Plan to graft them (see the CT sections); moving the cup off them usually takes it out of the trapezium.`];
     if (hw.stemPct >= 2) out.notes = [...out.notes, `Old screw tracks cross the stem's path (${hw.stemPct.toFixed(0)}% of its surface within 1 mm): expect empty tracks in the canal.`];
   }
+  // CT sections through the components (AP and lateral), and for a fusion the cutting guide
+  try {
+    out.sections = planSections(S.seg, ev, S.id.frame);
+    for (const x of out.sections) transfer.push(x.gray.buffer);
+  } catch { out.sections = []; }
+  if (S.fusion) out.cutGuide = cutGuide(ev, plan);
   post({ type: 'evaluated', seq, payload: { ev: out, meshes } }, transfer);
 }
 

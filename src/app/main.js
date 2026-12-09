@@ -119,7 +119,7 @@ $('#btn-analyze').addEventListener('click', () => {
   showError('');
   const pf = st.pendingPlan && st.pendingPlan.plan && st.pendingPlan.plan.fusion;
   const opts = { fusion: $('#opt-fusion').checked, removeMetal: $('#opt-metal').checked, ost: $('#opt-fusion').checked && pf ? pf : null };
-  if (kind === 'ct') { progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id, opts }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
+  if (kind === 'ct') { st.lastSeries = id; progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id, opts }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
 });
 
 // Large scans (both hands, whole arm, PET/CT): the user clicks the thumb base on a bone projection first.
@@ -226,6 +226,8 @@ function onAnalyzed(a) {
     toast(a.warnings.join(' '), 'bad');
     return;
   }
+  st.pickBones = false;
+  renderTools();
   const pend = st.pendingPlan;
   st.plan = pend && pend.plan ? { ...pend.plan } : { ...a.plan, lengthTarget: 0 };
   if (pend && pend.functional) st.functional = { ...pend.functional };
@@ -241,7 +243,27 @@ function onAnalyzed(a) {
 }
 function metalToast(a) {
   const m = a.metal;
+  if (a.fusionHint && !a.fusion) return; // the fusion card says it all
   if (m && m.mm3 > 5 && !m.removed) toast(`Metal in the scan (${Math.round(m.mm3)} mm³: plates or screws). Its bright halo may be counted as bone; plan again with "Remove metal" ticked on the first page.`, 'warn');
+}
+/** Hardware at the thumb base of a joint planned as native: offer the takedown (re-runs the analysis). */
+function renderFusionHint(P) {
+  const h = st.a && st.a.fusionHint;
+  if (!h || st.a.fusion) return;
+  P.append(el('div', { class: 'card hint' },
+    el('h3', {}, 'Fused or previously fixed CMC1?'),
+    el('p', { class: 'small' }, h.unidentified
+      ? `The thumb could not be recognised and the scan holds ${Math.round(h.mm3)} mm³ of metal. If the thumb CMC joint is fused, plan a takedown: the fused block is split by an osteotomy and the metal is left out of the bone.`
+      : `There is ${Math.round(h.mm3)} mm³ of metal within 15 mm of the M1 base. If this CMC1 is fused, plan a takedown: the fused block is split by an osteotomy and the metal is left out of the bone.`),
+    el('div', { class: 'row gap' }, el('button', { class: 'btn primary small', onclick: replanAsFusion }, 'Plan as a fusion takedown'),
+      el('span', { class: 'small muted' }, 'Re-runs the analysis (about as long as the first).'))));
+}
+function replanAsFusion() {
+  if (!st.lastSeries) return;
+  $('#opt-fusion').checked = true; $('#opt-metal').checked = true;
+  if (st.impSel) closeImplantPop();
+  hud('Re-planning as a fusion takedown…');
+  worker.postMessage({ type: 'analyze', seriesId: st.lastSeries, opts: { fusion: true, removeMetal: true } });
 }
 
 // ── CMC1 fusion takedown: the osteotomy splitting the fused block ──
@@ -274,6 +296,8 @@ function sendOst(o, reset = false) {
   }, 350);
 }
 function moveOst(fn) { const o = st.plan.fusion; if (!o) return; sendOst(fn({ ...o, p: [...o.p], n: [...o.n] })); }
+/** 15, 'radial', 'ulnar' -> "15° radial"; -15 -> "15° ulnar". */
+const tiltWords = (v, pos, neg) => (Number.isFinite(v) ? `${Math.abs(Math.round(v))}° ${v >= 0 ? pos : neg}` : '—');
 const ostTilt = (o, k, deg) => ({ ...o, n: vunit(mvec(rotAxis(k, (deg * Math.PI) / 180), o.n)), pastW: null });
 const ostLevel = (o, d) => ({ ...o, p: o.p.map((x, i) => x + o.n[i] * d) });
 function applyOstGizmo(id, v) {
@@ -297,20 +321,87 @@ function ostControls() {
   const L = ev && ev.length ? ev.length.lengtheningMm : NaN;
   return [
     row(GIZMO.axis, 'Level', b('proximal', (q) => ostLevel(q, -0.5)), `${sgn(lvl, 1)}`, b('distal', (q) => ostLevel(q, 0.5))),
-    row(GIZMO.radial, 'Tilt', b('ulnar', (q) => ostTilt(q, ostAxes(q).v, -2)), `${fmt(tiltR, 0)}°`, b('radial', (q) => ostTilt(q, ostAxes(q).v, 2))),
-    row(GIZMO.palmar, 'Tilt', b('dorsal', (q) => ostTilt(q, ostAxes(q).u, 2)), `${fmt(tiltP, 0)}°`, b('palmar', (q) => ostTilt(q, ostAxes(q).u, -2))),
+    row(GIZMO.radial, 'Tilt', b('ulnar', (q) => ostTilt(q, ostAxes(q).v, -2)), tiltWords(tiltR, 'radial', 'ulnar'), b('radial', (q) => ostTilt(q, ostAxes(q).v, 2))),
+    row(GIZMO.palmar, 'Tilt', b('dorsal', (q) => ostTilt(q, ostAxes(q).u, 2)), tiltWords(tiltP, 'palmar', 'dorsal'), b('palmar', (q) => ostTilt(q, ostAxes(q).u, -2))),
     row(null, 'Wafer removed', b('−', (q) => ({ ...q, gap: Math.max(0, Math.round(((q.gap || 0) - 0.5) * 10) / 10) })), `${fmt(o.gap || 0, 1)} mm`, b('+', (q) => ({ ...q, gap: Math.round(((q.gap || 0) + 0.5) * 10) / 10 }))),
     el('div', { class: 'row gap wrap' },
       el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Cut square to the M1 shaft at the current level', onclick: () => moveOst((q) => ({ ...q, n: [...F.def.n], pastW: 0 })) }, 'Square to M1 shaft'),
       el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Back to the automatic osteotomy: the old joint line, turned halfway toward parallel with the PAST', onclick: () => sendOst(F.ost, true) }, 'Default')),
     el('div', { class: 'kv' },
       el('span', { class: 'k' }, 'Cut from square to the M1 shaft'), el('span', { class: 'v' }, `${fmt(fromSquare, 0)}°${o.pastW ? ` (${Math.round(o.pastW * 100)}% to PAST)` : ''}`),
+      ...(ev && ev.cutGuide && ev.cutGuide.ost1 ? [el('span', { class: 'k', title: 'Where osteotomy 1 leaves the cortex, measured along the M1 from the tip of its head (the MP joint): marks the cut in theatre' }, 'Cut 1 at the cortex, from the MP joint'),
+        el('span', { class: 'v' }, ['dorsal', 'palmar', 'radial', 'ulnar'].map((k2) => `${k2[0].toUpperCase()} ${fmt(ev.cutGuide.ost1[k2], 0)}`).join(' · ')),
+        el('span', { class: 'k' }, 'Cut 2: M1 left from the MP joint'), el('span', { class: 'v' }, `${fmt(ev.cutGuide.m1LeftMm, 1)} mm`)] : []),
       el('span', { class: 'k' }, 'Trapezium left (PAST to cut)'), el('span', { class: 'v' }, `${fmt(F.trapHeightMm, 1)} mm`),
       el('span', { class: 'k' }, 'M1 piece · squaring cut'), el('span', { class: 'v' }, `${fmt(F.m1LengthMm, 1)} · ${fmt(st.plan.m1Cut.t, 1)} mm`),
       F.waferMm3 > 1 ? el('span', { class: 'k' }, 'Wafer of fusion mass') : null, F.waferMm3 > 1 ? el('span', { class: 'v' }, `${Math.round(F.waferMm3)} mm³`) : null,
       el('span', { class: 'k' }, 'Net lengthening vs. the fused thumb'), el('span', { class: `v ${L > (st.plan.lengthTarget || 0) + 2 ? 'bad' : ''}` }, sgn(L))),
   ];
 }
+// ── CT planning sections: the cuts and components drawn on two CT slices (AP and lateral) ──
+/** A canvas with section `sec` (from the worker) and the plan drawn over it; scale = screen px per image px. */
+function drawSection(sec, ev, plan, scale = 2) {
+  const W = sec.w * scale, H = sec.h * scale, cv = el('canvas', { width: W, height: H });
+  const c = cv.getContext('2d'), img = c.createImageData(sec.w, sec.h);
+  for (let i = 0; i < sec.gray.length; i++) { const g = sec.gray[i]; img.data[4 * i] = img.data[4 * i + 1] = img.data[4 * i + 2] = g; img.data[4 * i + 3] = 255; }
+  const tmp = el('canvas', { width: sec.w, height: sec.h }); tmp.getContext('2d').putImageData(img, 0, 0);
+  c.imageSmoothingEnabled = true; c.drawImage(tmp, 0, 0, W, H);
+  const k = scale / sec.mmPerPx;
+  const px = (P) => { const d = [P[0] - sec.o[0], P[1] - sec.o[1], P[2] - sec.o[2]]; return [dot3(d, sec.ex) * k, dot3(d, sec.ey) * k]; };
+  const nrm = cross3(sec.ex, sec.ey);
+  // a plane (point P0, normal N) meets the section in a line: s*(ex.N) + t*(ey.N) = (P0 - o).N
+  const planeLine = (P0, N, color, label, dash = [8, 5]) => {
+    const a = dot3(sec.ex, N), b = dot3(sec.ey, N), r = dot3([P0[0] - sec.o[0], P0[1] - sec.o[1], P0[2] - sec.o[2]], N);
+    if (Math.hypot(a, b) < 0.15) return; // plane nearly parallel to the section
+    const pts = [];
+    const S = W / k, T = H / k;
+    if (Math.abs(b) > 1e-6) for (const s0 of [0, S]) { const t = (r - a * s0) / b; if (t >= 0 && t <= T) pts.push([s0 * k, t * k]); }
+    if (Math.abs(a) > 1e-6) for (const t0 of [0, T]) { const s0 = (r - b * t0) / a; if (s0 >= 0 && s0 <= S) pts.push([s0 * k, t0 * k]); }
+    if (pts.length < 2) return;
+    c.save(); c.strokeStyle = color; c.lineWidth = 2; c.setLineDash(dash);
+    c.beginPath(); c.moveTo(...pts[0]); c.lineTo(...pts[1]); c.stroke(); c.restore();
+    if (label) { const q = pts[0][0] < pts[1][0] ? pts[1] : pts[0]; c.fillStyle = color; c.font = `${11 * Math.min(1.4, scale / 1.6)}px system-ui, sans-serif`; c.textAlign = 'right'; c.fillText(label, Math.min(W - 4, q[0] - 4), Math.max(14, Math.min(H - 6, q[1] - 6))); }
+  };
+  const poly = (pts, stroke, fill) => { c.save(); c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(...p) : c.moveTo(...p))); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } c.strokeStyle = stroke; c.lineWidth = 2; c.stroke(); c.restore(); };
+  const inPlane = (axis) => { const u = sec.ex.map((x, i) => x - axis[i] * dot3(sec.ex, axis)); const L = Math.hypot(...u) || 1; return u.map((x) => x / L); };
+  // cuts
+  if (plan.fusion) planeLine(plan.fusion.p, plan.fusion.n, '#4dd0e1', 'osteotomy 1');
+  if (plan.fusion && plan.fusion.gap > 0.05) planeLine(plan.fusion.p.map((x, i) => x + plan.fusion.n[i] * plan.fusion.gap), plan.fusion.n, '#4dd0e1', 'wafer');
+  if (sec.kind !== 'stem' && ev.cup) planeLine(ev.cup.cut, ev.cup.axis, '#ffb74d', 'trapezial cut');
+  if (sec.kind !== 'cup' && ev.stem && ev.stem.cut) planeLine(ev.stem.cut, ev.stem.cutN || ev.stem.axis, '#ff8a65', plan.fusion ? 'osteotomy 2 (M1)' : 'M1 cut');
+  // cup: its profile turned into the section plane
+  if (sec.kind !== 'stem' && ev.cup && ev.cup.profile) {
+    const u = inPlane(ev.cup.axis), side = (sg) => ev.cup.profile.map(([r, z]) => px(ev.cup.rim.map((x, i) => x + ev.cup.axis[i] * z + u[i] * r * sg)));
+    poly([...side(1), ...side(-1).reverse()], '#fff59d', 'rgba(255,245,157,0.25)');
+  }
+  // stem: tapered outline along its axis (width in the AP view, depth in the lateral)
+  const sys = SYSTEMS[plan.system] || SYSTEMS.touch, stem = stemOf(sys, plan.stem.id), sg = ev.stem;
+  if (sec.kind !== 'cup' && sg && stem) {
+    const L = val(stem.length), u = inPlane(sg.axis), useW = Math.abs(dot3(u, sg.wDir || u)) >= Math.abs(dot3(u, sg.dDir || u));
+    const edge = (sgn1) => { const out = []; for (let t = 0; t <= L; t += 1) { const ss = stemSection(stem, t), hw = (useW ? ss.w : ss.d) / 2; out.push(px(sg.top.map((x, i) => x + sg.axis[i] * t + u[i] * hw * sgn1))); } return out; };
+    poly([...edge(1), ...edge(-1).reverse()], '#90caf9', 'rgba(144,202,249,0.25)');
+  }
+  // orientation and scale
+  c.fillStyle = '#fff'; c.font = `${11 * Math.min(1.4, scale / 1.6)}px system-ui, sans-serif`; c.textAlign = 'center';
+  c.fillText(sec.kind === 'cup' ? 'cup axis ↑' : 'distal', W / 2, 14); c.fillText(sec.kind === 'cup' ? 'toward the scaphoid' : 'proximal', W / 2, H - 6);
+  c.textAlign = 'left'; c.fillText(sec.view === 'ap' ? 'ulnar' : 'dorsal', 4, H / 2); c.textAlign = 'right'; c.fillText(sec.view === 'ap' ? 'radial' : 'palmar', W - 4, H / 2);
+  c.fillRect(8, H - 26, 10 * k, 3); c.textAlign = 'left'; c.fillText('10 mm', 8, H - 31);
+  void nrm;
+  return cv;
+}
+function renderSectionsCard(P) {
+  const ev = st.ev;
+  if (!ev || !ev.sections || !ev.sections.length) return;
+  const box = el('div', { class: 'sections' });
+  for (const sec of ev.sections) {
+    const cv = drawSection(sec, ev, st.plan, 1.6);
+    cv.className = 'section-img';
+    box.append(el('figure', {}, cv, el('figcaption', { class: 'small muted' }, `${sec.kind === 'cup' ? 'Cup in the trapezium' : 'Stem in the M1'} · ${sec.view === 'ap' ? 'AP' : 'lateral'}`)));
+  }
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'CT sections through the implant'), box,
+    el('p', { class: 'small muted' }, `Oblique CT slices along the cup axis and along the stem${st.a.fusion ? ', on the fused bones' : ''}: the cup (yellow) and stem (blue) in their bones with the planned cuts (dashed). AP = radial to the right; lateral = palmar to the right. Metal shows bright white.`)));
+}
+
 function renderFusionCard(P) {
   const F = st.a && st.a.fusion;
   if (!F || !st.plan || !st.plan.fusion) return;
@@ -579,10 +670,12 @@ function onPick3d(h, e) {
 }
 
 function pickBone(h) {
+  // fusion takedown: the fused M1 + trapezium block is one bone; choosing it re-cuts the osteotomy in it
+  const fused = !!(st.a && st.a.fusion);
   const box = el('div', { class: 'card' }, el('h3', {}, `Bone #${h.label}`), el('p', { class: 'small muted' }, h.role ? `Currently: ${h.role}` : 'Not identified'),
     el('div', { class: 'toolbar' },
-      el('button', { class: 'btn small', onclick: () => reid({ m1: h.label }) }, 'This is the thumb metacarpal (M1)'),
-      el('button', { class: 'btn small', onclick: () => reid({ extraTrapezium: [...(st.ids2 || []), h.label] }) }, 'Part of the trapezium')));
+      el('button', { class: 'btn small', onclick: () => reid({ m1: h.label }) }, fused ? 'This is the fused thumb (M1 + trapezium)' : 'This is the thumb metacarpal (M1)'),
+      fused ? null : el('button', { class: 'btn small', onclick: () => reid({ extraTrapezium: [...(st.ids2 || []), h.label] }) }, 'Part of the trapezium')));
   hud(box);
   $('#hud').style.pointerEvents = 'auto';
 }
@@ -621,6 +714,7 @@ function renderPanel() {
   if (st.mode === 'xray') { renderXrayPanel(P); return; }
   if (!st.a) return;
   if (!st.a.ok || st.pickBones) {
+    renderFusionHint(P);
     P.append(el('div', { class: 'card' }, el('h3', {}, 'Identify the bones'), el('p', { class: 'small' }, 'Click the thumb metacarpal, then its trapezium piece(s), in the 3D view and choose what they are.'), ...(st.a.warnings || []).map((w) => el('div', { class: 'w' }, w))));
     return;
   }
@@ -628,6 +722,7 @@ function renderPanel() {
   const upd = (fn) => { fn(); st.rom = null; requestEval(); };
   if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
+  renderFusionHint(P);
   renderFusionCard(P);
   // implant
   const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, plan.cup.id)); plan.cup.id = v; if ((plan.cup.proud ?? was) === was) plan.cup.proud = cupProudDefault(cupOf(sys, v)); }));
@@ -635,7 +730,9 @@ function renderPanel() {
   const neckSel = select(sys.necks.map((n) => ({ value: n.id, label: `${n.label}${n.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.neck.id, (v) => upd(() => { plan.neck.id = v; }));
   const sysSel = select(Object.values(SYSTEMS).map((s) => ({ value: s.key, label: `${s.name} — ${s.maker}` })), plan.system, (v) => { worker.postMessage({ type: 'auto', system: v, lengthTarget: plan.lengthTarget || 0 }); });
   const fits = ev && ev.stemFits ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...ev.stemFits.map((f) => el('th', {}, f.id))),
-    el('tr', {}, el('td', {}, 'canal fill'), ...ev.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= PLAN_RULES.stemFillMax ? 'ok' : '' }, `${Math.round(100 * f.fill)}%`)))) : null;
+    el('tr', {}, el('td', {}, 'canal fill'), ...ev.stemFits.map((f) => f.beyond
+      ? el('td', { class: 'bad', title: 'The stem reaches past the end of the measured canal at this M1 cut' }, 'too long')
+      : el('td', { class: f.fill > 1 ? 'bad' : f.fill <= PLAN_RULES.stemFillMax ? 'ok' : '' }, f.fill > 1.5 ? '>150%' : `${Math.round(100 * f.fill)}%`)))) : null;
   P.append(el('div', { class: 'card' },
     el('h3', {}, 'Implant', el('span', { class: 'spacer' }), el('button', { class: 'btn small', title: 'Recompute the automatic plan (cup position, stem size, neck length)', onclick: () => worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget || 0 }) }, 'Auto plan')),
     field('System', sysSel),
@@ -643,6 +740,7 @@ function renderPanel() {
     fits,
     el('div', { class: 'grid2' }, field('Neck', neckSel), field('Neck offset rotation (°)', num(plan.neck.rot || 0, 15, (v) => upd(() => { plan.neck.rot = v; })))),
     el('p', { class: 'src' }, sys.srcNote)));
+  renderSectionsCard(P);
   // position
   P.append(el('div', { class: 'card' },
     el('h3', {}, 'Position and resection'),
@@ -990,9 +1088,10 @@ async function buildReport() {
       const fromSq = (Math.acos(Math.max(-1, Math.min(1, dot3(o.n, d)))) * 180) / Math.PI;
       const m = st.a.metal || {};
       doc.table([
-        ['Osteotomy 1 (trapezium side)', `old joint line${lvl ? ` ${sgn(lvl, 1)}` : ''}; ${fmt(fromSq, 0)}° from square to the M1`],
-        ['  its tilt radial / palmar', `${fmt(deg(dot3(o.n, A.u) - dot3(d, A.u)), 0)}° / ${fmt(deg(dot3(o.n, A.v) - dot3(d, A.v)), 0)}°${o.pastW ? ` (${Math.round(o.pastW * 100)}% toward the PAST)` : ''}`],
-        ['Osteotomy 2 (M1 side)', `${plan.m1Cut.t.toFixed(1)} mm from the piece's base, square to the shaft`],
+        ['Osteotomy 1 (trapezium side)', `${fmt(fromSq, 0)}° from square to the M1: ${tiltWords(deg(dot3(o.n, A.u) - dot3(d, A.u)), 'radial', 'ulnar')}, ${tiltWords(deg(dot3(o.n, A.v) - dot3(d, A.v)), 'palmar', 'dorsal')}`],
+        ['  at the cortex, from the MP joint', ev.cutGuide && ev.cutGuide.ost1 ? ['dorsal', 'palmar', 'radial', 'ulnar'].map((k2) => `${k2} ${fmt(ev.cutGuide.ost1[k2], 0)}`).join(' · ') + ' mm' : '—'],
+        ['  level vs the old joint line', `${sgn(lvl, 1)}${o.pastW ? ` · turned ${Math.round(o.pastW * 100)}% toward the PAST` : ''}`],
+        ['Osteotomy 2 (M1 side)', `square to the shaft; M1 left ${ev.cutGuide ? fmt(ev.cutGuide.m1LeftMm, 1) : '—'} mm from the MP joint`],
         o.gap ? ['Wafer of fusion mass', `${o.gap} mm (${Math.round(F.waferMm3)} mm³)`] : null,
         ['Trapezium left (PAST to cut)', `${fmt(F.trapHeightMm, 1)} mm`],
         ['M1 piece before the squaring cut', `${fmt(F.m1LengthMm, 1)} mm`],
@@ -1029,17 +1128,51 @@ async function buildReport() {
     const was = st.view;
     if (st.view === 'xray') setView('plan');
     viewer.setMode('plan'); viewer.setM1Matrix(null); viewer.setContacts(null);
-    viewer.frameView('palmar'); await frame();
+    const iso0 = viewer.isolate;
+    viewer.setIsolate(null, false);
+    viewer.frameView('palmar', 150); await frame();
     const a = viewer.snapshot(900, 800);
-    viewer.frameView('radial'); await frame();
+    viewer.frameView('radial', 150); await frame();
     const b = viewer.snapshot(900, 800);
+    let fa = null, fb = null;
+    if (st.a.fusion && plan.fusion) {
+      // the fused bones with the old hardware and the osteotomy plane, as found at surgery
+      viewer.setIsolate('osteotomy', false); await frame();
+      viewer.frameView('palmar', 150); await frame(); fa = viewer.snapshot(900, 800);
+      viewer.frameView('radial', 150); await frame(); fb = viewer.snapshot(900, 800);
+      viewer.setIsolate(null, false);
+    }
+    viewer.setIsolate(iso0, false);
+    viewer.frameView('palmar');
     doc.page();
+    if (fa) { doc.heading('Fused thumb with the osteotomy and the old hardware', 13); doc.images2(fa, fb, { captionA: 'Palmar view', captionB: 'Radial view' }); }
     doc.heading('3D plan', 13);
     doc.images2(a, b, { captionA: 'Palmar view', captionB: 'Radial view' });
+    if (ev.sections && ev.sections.length === 4) {
+      const im = ev.sections.map((x) => jpegOf(drawSection(x, ev, plan, 3)));
+      doc.page(); doc.heading('CT sections: cup in the trapezium', 13);
+      doc.images2(im[0], im[1], { captionA: 'AP, along the cup axis (radial to the right)', captionB: 'Lateral, along the cup axis (palmar to the right)' });
+      doc.heading('CT sections: stem in the M1', 13);
+      doc.images2(im[2], im[3], { captionA: 'AP, along the stem (radial to the right)', captionB: 'Lateral, along the stem (palmar to the right)' });
+      doc.para(`Pre-op CT${st.a.fusion ? ' of the fused thumb' : ''}: each component in its own bone with the planned cuts (dashed). Metal shows bright white. Scale bar 10 mm.`, { size: 9, color: [0.35, 0.35, 0.4] });
+    }
     if (st.rom) { const rm = jpegOf(RomMap.render(st.rom, st.pose)); doc.ensure(300); doc.heading('Range of motion and impingement', 13); doc.image(rm, { maxH: 260, w: 330, caption: 'Green: free; red: bone impingement; orange: implant on bone; purple: neck–cup contact. Dashed: assumed functional envelope.' }); }
     if (st.xr && st.xr.fromCT) { img2d.draw(); doc.ensure(330); doc.heading('CT-derived radiograph', 13); doc.image(img2d.snapshot(), { maxH: 300, w: 260 }); }
     if (was !== st.view) setView(was);
-    doc.page(); doc.heading('Technique reminders', 12);
+    doc.page();
+    if (st.a.fusion && plan.fusion && ev.cutGuide) {
+      const g = ev.cutGuide.ost1 || {}, mm = (v) => (Number.isFinite(v) ? `${v.toFixed(0)} mm` : '—');
+      const sideMost = ['dorsal', 'palmar', 'radial', 'ulnar'].filter((k) => Number.isFinite(g[k])).sort((x, y) => g[y] - g[x]);
+      doc.heading('Takedown sequence (from this plan)', 12);
+      for (const t of [
+        'Take out the plate and screws first; check the levels below on fluoroscopy before cutting.',
+        `Osteotomy 1 (trapezium side): mark it on the cortex measured from the MP joint (tip of the M1 head) — dorsal ${mm(g.dorsal)}, palmar ${mm(g.palmar)}, radial ${mm(g.radial)}, ulnar ${mm(g.ulnar)}${sideMost.length ? `; it is most proximal on the ${sideMost[0]} side` : ''}. This turns the cut toward parallel with the scaphotrapezial surface for the cup.`,
+        `Osteotomy 2 (M1 side): square the M1 base to its shaft, leaving ${fmt(ev.cutGuide.m1LeftMm, 1)} mm of M1 from the MP joint${plan.fusion.gap ? ` (a ${plan.fusion.gap} mm wafer of fusion mass comes out between the cuts)` : ''}. No volar beak cut.`,
+        ev.hardware && ev.hardware.cupPct >= 2 ? `Old screw tracks reach ${fmt(ev.hardware.cupPct, 0)}% of the cup bed: graft them (the resected bone is available) before reaming.` : null,
+        'Then as a primary arthroplasty on the cut faces: guide wire centred and perpendicular to the trapezial cut, ream, cup; broach the M1 from XS; trial necks for length and stability.',
+      ].filter(Boolean)) doc.para(`• ${t}`, { size: 9.5 });
+      doc.heading(`${sys.name} technique reminders`, 12);
+    } else doc.heading('Technique reminders', 12);
     for (const t of sys.technique) doc.para(`• ${t}`, { size: 9.5 });
   } else if (st.mode === 'xray') {
     const r = xrResult(), s = st.xr.settings, sys = SYSTEMS[s.system];
