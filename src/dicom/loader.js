@@ -6,6 +6,7 @@ import { analyseSeries, scoreSeries } from './series.js';
 import { tsInfo } from './transfer-syntax.js';
 import { decodeFrame, buildLUT, applyLUT } from './pixels.js';
 import { CATEGORIES, KEPT_ATTRIBUTES } from './anon.js';
+import { isXrayHeader, decodeXray } from './xray.js';
 
 const MIN_SLICES = 10;
 const YIELD_MS = 30;
@@ -61,6 +62,13 @@ export class StudyLoader {
     if (this._cache.size >= 2) this._cache.delete(this._cache.keys().next().value);
     this._cache.set(idx, u8);
     return u8;
+  }
+
+  /** Decode one projection radiograph found by scan(). */
+  async readXray(id) {
+    const x = (this._xrays || []).find((q) => q.id === id);
+    if (!x) throw new Error('unknown radiograph');
+    return decodeXray(await this._readFile(x.fileIdx));
   }
 
   async _readFile(i) {
@@ -280,6 +288,14 @@ export class StudyLoader {
     // drop records of files that are not part of a usable series (rejected / skipped)
     const keepFiles = new Set();
     for (const s of usable) for (const sl of s.plan.slices) keepFiles.add(sl.fileIdx);
+    // projection radiographs (X-ray planning mode)
+    this._xrays = [];
+    this._records.forEach((r, i) => {
+      if (r && isXrayHeader(r) && !keepFiles.has(i)) {
+        keepFiles.add(i);
+        this._xrays.push({ id: `xr${this._xrays.length + 1}`, fileIdx: i, label: `${r.modality || 'X-ray'} image ${this._xrays.length + 1} · ${r.cols}×${r.rows}`, burnedIn: !!r.burnedIn });
+      }
+    });
     this._records = this._records.map((r, i) => (keepFiles.has(i) ? r : null));
     this._files = this._files.map((f, i) => (keepFiles.has(i) ? f : null));
 
@@ -289,6 +305,7 @@ export class StudyLoader {
     }
     const recommended = usable.find((s) => s.info.supported);
     const result = {
+      xrays: this._xrays.map(({ id, label, burnedIn }) => ({ id, label, burnedIn })),
       series: usable.map((s) => s.info),
       recommendedId: recommended ? recommended.info.id : null,
       rejected,
@@ -304,7 +321,7 @@ export class StudyLoader {
       },
     };
     progress({ phase: 'scan', done: total, total, message: 'Done' });
-    if (!usable.length) {
+    if (!usable.length && !this._xrays.length) {
       let msg;
       if (!stats.dicomFiles) msg = `No DICOM images were found in the ${stats.filesScanned} file${stats.filesScanned === 1 ? '' : 's'} provided.`;
       else if (rejected.length) msg = 'No CT or MRI series suitable for 3D analysis was found ' +

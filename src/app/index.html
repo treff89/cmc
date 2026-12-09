@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No outgoing connections are permitted at all (connect-src 'none'): the browser itself guarantees that scans opened
+     on this page cannot be sent anywhere. Everything is bundled; nothing is fetched at runtime. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Thumb CMC1 (trapeziometacarpal) arthroplasty planning from CT or X-ray, in your browser: automatic segmentation, TOUCH / MAÏA / ELiS sizing and positioning, osteotomy, osteophyte removal, length and dynamic impingement analysis. Nothing is uploaded.">
+<meta name="theme-color" content="#0f1318">
+<title>CMC Planner — thumb trapeziometacarpal arthroplasty planning from CT or X-ray</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css?v=%CSS_HASH%">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./" aria-label="CMC Planner home">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M8 28c0-6 2-9 5-11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="16" cy="14" r="4.2" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M19 11l6-7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M10 17a7 7 0 0 1 11 -7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/></svg>
+    <span class="brand-name">CMC Planner</span>
+  </a>
+  <span class="tagline">thumb CMC1 arthroplasty · TOUCH · MAÏA · ELiS · CT or X-ray</span>
+  <span class="spacer"></span>
+  <span class="privacy-pill" title="The page's security policy blocks every outgoing network request: scans cannot leave this device.">Offline · nothing uploaded</span>
+</header>
+
+<main>
+  <section id="intro" class="intro">
+    <h1>Plan a thumb CMC prosthesis from a CT or an X-ray</h1>
+    <p class="lede">Drop a hand/wrist CT: the bones are separated automatically, the implant is sized and positioned, and the thumb is taken through its range of motion to show where it would impinge. An X-ray alone also works (templating). Nothing leaves this device.</p>
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose CT or X-ray files">
+      <p class="drop-title">Drop DICOM files, a folder, a .zip, or an X-ray image</p>
+      <p class="drop-hint">CT of the hand/wrist including the thumb base (≤ 1 mm slices ideal). X-ray: DICOM (DX/CR) or PNG/JPEG.</p>
+      <div class="drop-actions">
+        <button id="btn-files" class="btn primary">Choose files</button>
+        <button id="btn-folder" class="btn">Choose folder</button>
+        <button id="btn-plan" class="btn ghost">Open a saved plan…</button>
+      </div>
+      <input id="in-folder" type="file" webkitdirectory multiple hidden>
+      <input id="in-files" type="file" multiple hidden>
+      <input id="in-plan" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div id="series" class="series" hidden>
+      <h2>Images found</h2>
+      <div id="series-list" class="series-list"></div>
+      <div id="series-rejected" class="muted small"></div>
+      <div class="row gap"><button id="btn-analyze" class="btn primary">Plan</button></div>
+    </div>
+    <div id="progress" class="progress" hidden>
+      <div class="bar"><div id="bar" class="bar-fill"></div></div>
+      <p id="progress-label">Working…</p>
+    </div>
+    <div id="intro-error" class="alert error" hidden></div>
+    <details class="about">
+      <summary>How it works, sources and limits</summary>
+      <ul>
+        <li><b>Private by construction.</b> The page has no server: DICOM files are read, anonymised and analysed in your browser, and its security policy forbids every network connection. Plans are exported as files you keep (PDF report, JSON to reload).</li>
+        <li><b>CT.</b> Bones are separated along their joint spaces (valley detection + watershed), the thumb metacarpal (M1), trapezium, M2, trapezoid and scaphoid are recognised from their shapes and contacts, and the articular surfaces are fitted. The cup is centred on the distal trapezial surface, perpendicular to it as far as bone cover and the cup-orientation limits of Brauns et al. (2019) allow; the stem is the largest that fits the canal; the neck length is chosen for the target lengthening.</li>
+        <li><b>Motion.</b> The prosthesis is a ball joint: the resected M1 with its stem and neck is rotated about the cup centre through radial and palmar abduction (with opposition pronation); contacts with the trapezium, M2 and other bones and neck–cup contact outside the mobility cone are mapped. Osteophytes can be removed with a brush, or automatically where they block the functional range.</li>
+        <li><b>Length.</b> Lengthening is the M1 translation along its axis when the head is reduced into the cup. The M1–M2 arch (Duché &amp; Trabelsi 2022) and Ledoux's M1/M2 ratio help choose the target; lengthening of more than 2 mm beyond it is flagged.</li>
+        <li><b>Implant data.</b> TOUCH cup diameters and heights, neck lengths and stem sizes are taken from the manufacturer's IFU and Summary of Safety and Clinical Performance; TOUCH stem lengths (XS, 0) were measured on calibrated radiographs, other stem sizes, MAÏA neck lengths and all ELiS dimensions are estimates and are shown as such.</li>
+        <li><b>Not a medical device.</b> A planning and teaching aid. Verify every measurement on the images and with the manufacturer's templates; the surgeon decides intra-operatively.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section id="app" class="results" hidden>
+    <div class="stage">
+      <div class="views" role="tablist">
+        <button class="vbtn on" data-view="plan" role="tab">3D plan</button>
+        <button class="vbtn" data-view="motion" role="tab">Motion</button>
+        <button class="vbtn" data-view="xray" role="tab">X-ray view</button>
+        <span class="spacer"></span>
+        <span id="view-tools" class="row gap small"></span>
+      </div>
+      <div class="viewer" id="viewer3d">
+        <canvas id="gl"></canvas>
+        <div id="hud" class="hud" hidden></div>
+        <div id="legend" class="legend"></div>
+        <p class="mouse-help">left-drag rotate · right-drag pan · wheel zoom · double-click re-centre</p>
+      </div>
+      <div class="viewer" id="viewer2d" hidden>
+        <canvas id="xr"></canvas>
+        <div id="xr-hud" class="hud"></div>
+        <p class="mouse-help">click to place the highlighted landmark · drag a point to move it · wheel zoom · right-drag pan</p>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="panel-top"><a class="brand mini" href="./" title="Start again"><svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="16" cy="14" r="4.2" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M19 11l6-7M8 28c0-6 2-9 5-11" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></a><b id="case-title">Plan</b><span class="spacer"></span><button id="btn-pdf" class="btn small">PDF report</button><button id="btn-json" class="btn small">Save plan</button></div>
+      <div id="panel" class="panel"></div>
+    </aside>
+  </section>
+</main>
+<script src="app.js?v=%APP_HASH%"></script>
+</body>
+</html>

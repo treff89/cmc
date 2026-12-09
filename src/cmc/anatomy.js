@@ -197,13 +197,14 @@ export function identifyBones(seg, opts = {}) {
     if (merged.length) {
       for (let v = 0; v < labels.length; v++) for (const q of merged) if (labels[v] === q.label) labels[v] = trap.label;
       for (const q of merged) { trap.volumeMm3 += q.volumeMm3; q.mergedInto = trap.label; }
+      delete seg._boxes;
       warnings.push(`The trapezium was found in ${merged.length + 1} pieces and joined; check it in the 3D view.`);
       // contacts changed: recompute
       contacts.length = 0;
       contacts.push(...boneContacts(labels, grid.dims, Math.max(2, Math.round(1.2 / grid.voxel))));
     }
   }
-  if (opts.extraTrapezium) for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label;
+  if (opts.extraTrapezium && opts.extraTrapezium.length) { for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label; delete seg._boxes; }
   const trapPts = labelPoints(labels, grid, trap.label);
   const trapC = pca3(trapPts).c;
   // M2: other metacarpal with base nearest the trapezium
@@ -436,14 +437,29 @@ function anyPerpTo(n) { return Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cros
  * border filled. Osteopenic cancellous bone falls below the bone threshold and leaves holes in the label; implants
  * are judged against the solid bone.
  */
+/** Bounding boxes of all labels in one pass: Map label -> [x0,y0,z0,x1,y1,z1]. Cached on the seg object. */
+export function labelBoxes(seg) {
+  if (seg._boxes && seg._boxesFor === seg.labels) return seg._boxes;
+  const { labels, grid } = seg;
+  const [nx, ny, nz] = grid.dims;
+  const m = new Map();
+  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
+    const l = labels[v];
+    if (l <= 0) continue;
+    let b = m.get(l);
+    if (!b) { b = [x, y, z, x, y, z]; m.set(l, b); continue; }
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+  }
+  seg._boxes = m; seg._boxesFor = seg.labels;
+  return m;
+}
+
 export function solidBone(seg, label, { marginVox = 6, closeVox = 3 } = {}) {
   const { labels, grid } = seg;
   const [nx, ny, nz] = grid.dims, plane = nx * ny;
-  let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
-  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) if (labels[v] === label) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
-  }
-  if (x1 < 0) return null;
+  const bb = labelBoxes(seg).get(label);
+  if (!bb) return null;
+  let [x0, y0, z0, x1, y1, z1] = bb;
   x0 = Math.max(0, x0 - marginVox); y0 = Math.max(0, y0 - marginVox); z0 = Math.max(0, z0 - marginVox);
   x1 = Math.min(nx - 1, x1 + marginVox); y1 = Math.min(ny - 1, y1 + marginVox); z1 = Math.min(nz - 1, z1 + marginVox);
   const cx = x1 - x0 + 1, cy = y1 - y0 + 1, cz = z1 - z0 + 1, cp = cx * cy, n = cp * cz;

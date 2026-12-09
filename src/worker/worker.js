@@ -1,0 +1,281 @@
+// Web Worker: reading, anonymisation, decoding, segmentation, planning and motion analysis all run here, on the
+// user's own device. Nothing is sent anywhere (the page forbids every network connection).
+// main -> worker
+//   {type:'scan', files}                 -> {type:'scanned', result}            (CT series + radiographs found)
+//   {type:'analyze', seriesId, ids?}     -> {type:'analyzed', payload}          (bones, anatomy, automatic plan)
+//   {type:'evaluate', plan, rom?}        -> {type:'evaluated', payload}         (measurements + resected meshes)
+//   {type:'rom', plan, functional}       -> {type:'rom', payload}
+//   {type:'trim', plan, functional}      -> {type:'trimmed', payload}            (bone to remove: auto osteophyte trim)
+//   {type:'auto', system, lengthTarget}  -> {type:'auto', plan}
+//   {type:'xray', id}                    -> {type:'xray', payload}
+// worker -> main: {type:'progress', fraction, label}, {type:'error', message}
+import { StudyLoader } from '../dicom/index.js';
+import { setWasmBinaries } from '../dicom/codecs.js';
+import charlsWasm from '@cornerstonejs/codec-charls/decodewasm';
+import openjpegWasm from '@cornerstonejs/codec-openjpeg/decodewasm';
+import { segmentHand } from '../cmc/segment.js';
+import { identifyBones, articularAnatomy, canalProfile, labelPoints, solidBone } from '../cmc/anatomy.js';
+import { planContext, autoPlan, evaluatePlan } from '../cmc/plan.js';
+import { SYSTEMS } from '../cmc/implants.js';
+import { ctArch } from '../cmc/length.js';
+import { boneMesh } from '../cmc/mesh.js';
+import { buildObstacles, movingBody, romSweep, kinContext, sweptTrim, poseContacts } from '../cmc/kinematics.js';
+import { drr } from '../cmc/drr.js';
+
+setWasmBinaries({ charls: charlsWasm, openjpeg: openjpegWasm });
+
+const loader = new StudyLoader();
+let seriesInfo = [];
+let S = null; // current case: { seg, id, art, canal, ctx, solids, labelsOrig }
+const post = (m, t) => self.postMessage(m, t || []);
+const progress = (fraction, label) => post({ type: 'progress', fraction, label });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+self.onmessage = async (ev) => {
+  const m = ev.data;
+  try {
+    if (m.type === 'scan') await scan(m.files);
+    else if (m.type === 'analyze') await analyze(m.seriesId, m.ids || {});
+    else if (m.type === 'reidentify') await reidentify(m.ids || {});
+    else if (m.type === 'evaluate') evaluate(m.plan, m.seq);
+    else if (m.type === 'rom') rom(m.plan, m.functional, m.seq);
+    else if (m.type === 'trim') trim(m.plan, m.functional, m.labels);
+    else if (m.type === 'pose') pose(m.plan, m.ra, m.pa, m.seq);
+    else if (m.type === 'auto') post({ type: 'auto', plan: autoPlan(S.ctx, m.system, { lengthTarget: m.lengthTarget }) });
+    else if (m.type === 'xray') await xray(m.id);
+  } catch (e) {
+    post({ type: 'error', message: (e && e.message) || String(e), during: m.type });
+  }
+};
+
+async function scan(files) {
+  const sources = files.map((f) => ({ name: f.webkitRelativePath || f.name, size: f.size, read: () => f.arrayBuffer() }));
+  try {
+    const result = await loader.scan(sources, (p) => progress(p.total ? p.done / p.total : 0, p.message || 'Reading files…'));
+    seriesInfo = result.series;
+    post({ type: 'scanned', result });
+  } catch (e) {
+    if (e.code === 'NO_CT_SERIES') post({ type: 'scanned', result: e.result, message: e.message });
+    else throw e;
+  }
+}
+
+async function xray(id) {
+  progress(0.3, 'Decoding the radiograph');
+  const x = await loader.readXray(id);
+  post({ type: 'xray', payload: x }, [x.gray.buffer, x.raw.buffer]);
+}
+
+async function analyze(seriesId, ids) {
+  const info = seriesInfo.find((s) => s.id === seriesId);
+  progress(0.01, 'Decoding images');
+  const vol = await loader.buildVolume(seriesId, (p) => progress(0.15 * (p.total ? p.done / p.total : 0), 'Decoding images'));
+  await tick();
+  const seg = await segmentHand(vol, {}, (f, l) => progress(0.15 + 0.6 * f, l || 'Segmenting bones'));
+  seg.labelsOrig = seg.labels.slice();
+  S = { seg, info };
+  await identifyAndPlan(ids, 0.75);
+}
+
+async function reidentify(ids) {
+  S.seg.labels = S.seg.labelsOrig.slice();
+  delete S.seg._boxes;
+  await identifyAndPlan(ids, 0);
+}
+
+async function identifyAndPlan(ids, p0) {
+  const { seg } = S;
+  progress(p0 + 0.02, 'Identifying bones');
+  await tick();
+  const id = identifyBones(seg, { m1Label: ids.m1 || null, extraTrapezium: ids.extraTrapezium || [] });
+  if (!id.ok) {
+    // still show the bones so the user can pick M1 and the trapezium by hand
+    const meshes = await allMeshes(seg, null, p0);
+    post({ type: 'analyzed', payload: { ok: false, warnings: id.warnings, meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+    return;
+  }
+  const art = articularAnatomy(seg, id);
+  const canal = canalProfile(seg, id);
+  const ctx = planContext(seg, id, art, canal);
+  S = { ...S, id, art, canal, ctx };
+  progress(p0 + 0.05, 'Planning the implant');
+  await tick();
+  const plan = autoPlan(ctx, 'touch');
+  let arch = null;
+  try { arch = ctArch(seg, id, art, labelPoints); } catch { arch = null; }
+  const image = (() => { try { return drr(seg, id); } catch { return null; } })();
+  const meshes = await allMeshes(seg, id, p0 + 0.08);
+  const transfer = [...meshes.transfer];
+  if (image) transfer.push(image.gray.buffer);
+  post({
+    type: 'analyzed',
+    payload: {
+      ok: true, warnings: [...id.warnings, ...art.warnings], bones: boneList(seg, id), meshes: meshes.list,
+      ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
+      anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
+      plan, arch: arch && { deficitMm: arch.arch && arch.arch.deficitMm, residualMm: arch.arch && arch.arch.residualMm, ledoux: arch.ledoux, m1Ulnar: arch.m1Ulnar, m2Radial: arch.m2Radial },
+      drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
+    },
+  }, transfer);
+}
+
+/** Bones distal to M1 (phalanges, sesamoids): they move with the thumb. */
+function thumbChain(seg, id) {
+  const out = new Set(), m1 = id.ids.m1, head = id.M1.head, base = id.M1.base;
+  const byLabel = new Map(seg.bones.map((b) => [b.label, b]));
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let frontier = [m1];
+  for (let depth = 0; depth < 4 && frontier.length; depth++) {
+    const next = [];
+    for (const l of frontier) for (const c of id.contacts) {
+      if (c.a !== l && c.b !== l) continue;
+      const o = c.a === l ? c.b : c.a;
+      if (o === m1 || out.has(o) || Object.values(id.ids).includes(o)) continue;
+      const b = byLabel.get(o);
+      if (!b || d(b.centroid, head) > d(b.centroid, base)) continue; // must lie toward the thumb tip
+      out.add(o); next.push(o);
+    }
+    frontier = next;
+  }
+  return [...out];
+}
+
+/** Centre of the scaphotrapezial joint, or the most proximal point of the trapezium if that facet was not found. */
+function sttPoint(id, art) {
+  if (art.past) return art.past.c;
+  const d = id.frame.distal, pts = id.trapezium.pts || [];
+  let best = null, bv = Infinity;
+  for (const p of pts) { const v = p[0] * d[0] + p[1] * d[1] + p[2] * d[2]; if (v < bv) { bv = v; best = p; } }
+  return best;
+}
+
+const strip = (b) => ({ centre: b.centre, axis: b.axis, length: b.length, base: b.base, head: b.head });
+function anatomySummary(art) {
+  const pl = (p) => p && { c: p.c, n: p.n, radius: p.radius, n0: p.n0 };
+  return {
+    dast: pl(art.dast), past: pl(art.past), m1base: pl(art.m1base), trast: pl(art.trast), m2facet: pl(art.m2facet),
+    trastAngle: art.trastAngle, m2facetMm: art.m2facetMm, trapeziumSize: art.trapeziumSize,
+    jointGapMm: art.jointGapMm, subluxationMm: art.subluxationMm, subluxationPct: art.subluxationPct, subluxationDir: art.subluxationDir,
+  };
+}
+
+function boneList(seg, id) {
+  const role = {};
+  if (id) for (const [k, l] of Object.entries(id.ids)) if (l) role[l] = k;
+  const present = new Set();
+  for (let i = 0; i < seg.labels.length; i += 1) { const l = seg.labels[i]; if (l > 0) present.add(l); }
+  return seg.bones.filter((b) => present.has(b.label)).map((b) => ({ label: b.label, volumeMm3: b.volumeMm3, extents: b.extents, centroid: b.centroid, role: role[b.label] || null }));
+}
+
+async function allMeshes(seg, id, p0) {
+  const list = [], transfer = [];
+  const key = id ? new Set([id.ids.m1, id.ids.trapezium, id.ids.m2, id.ids.trapezoid, id.ids.scaphoid].filter(Boolean)) : new Set();
+  const present = new Set();
+  for (let i = 0; i < seg.labels.length; i++) { const l = seg.labels[i]; if (l > 0) present.add(l); }
+  const bones = seg.bones.filter((b) => present.has(b.label));
+  S.solids = new Map();
+  let k = 0;
+  for (const b of bones) {
+    progress(p0 + (1 - p0) * 0.95 * (k++ / bones.length), 'Building bone surfaces');
+    await tick();
+    const near = key.has(b.label);
+    const solid = solidBone(seg, b.label, { closeVox: 2 });
+    if (near) S.solids.set(b.label, solid);
+    const m = boneMesh(seg, b.label, {}, { solid, stride: near ? 1 : 2, smooth: near ? 6 : 4 });
+    if (!m) continue;
+    list.push(m); transfer.push(m.positions.buffer, m.indices.buffer);
+  }
+  return { list, transfer };
+}
+
+/** Edits of a plan, in the form used by the meshing and the motion analysis. */
+function editsOf(plan, ev) {
+  const id = S.id;
+  const trap = { planes: [{ p: ev.cup.rim, n: ev.cup.axis }], cavity: ev.cup, spheres: [], voxels: [] };
+  const m1 = { planes: [{ p: ev.stem.top, n: ev.stem.axis.map((x) => -x) }], spheres: [], voxels: [] };
+  if (ev.beak) m1.planes.push({ p: ev.beak.p, n: ev.beak.n });
+  const other = new Map();
+  for (const e of plan.edits || []) {
+    const tgt = e.label === id.ids.trapezium ? trap : e.label === id.ids.m1 ? m1 : (other.get(e.label) || (other.set(e.label, { spheres: [], voxels: [] }), other.get(e.label)));
+    if (e.type === 'sphere') tgt.spheres.push({ p: e.p, r: e.r });
+    if (e.type === 'voxels') for (const x of e.pts) tgt.voxels.push(x);
+  }
+  return { trap, m1, other };
+}
+
+function kinEdits(plan, ev) {
+  const id = S.id, out = [{ type: 'cut', label: id.ids.trapezium, p: ev.cup.rim, n: ev.cup.axis }];
+  for (const e of plan.edits || []) {
+    if (e.type === 'sphere') out.push({ type: 'sphere', label: e.label, p: e.p, r: e.r });
+    if (e.type === 'voxels') {
+      const key = (x, y, z) => `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
+      const set = new Set();
+      for (let i = 0; i < e.pts.length; i += 3) set.add(key(e.pts[i], e.pts[i + 1], e.pts[i + 2]));
+      out.push({ type: 'cavity', label: e.label, test: (p) => set.has(key(p[0], p[1], p[2])) });
+    }
+  }
+  return out;
+}
+
+function evaluate(plan, seq) {
+  const ev = evaluatePlan(S.ctx, plan);
+  const E = editsOf(plan, ev);
+  const meshes = [], transfer = [];
+  const add = (label, edits) => {
+    const m = boneMesh(S.seg, label, edits, { solid: S.solids.get(label), smooth: 6 });
+    if (m) { meshes.push({ ...m, resected: true }); transfer.push(m.positions.buffer, m.indices.buffer); }
+  };
+  add(S.id.ids.trapezium, E.trap);
+  add(S.id.ids.m1, E.m1);
+  for (const [label, ed] of E.other) add(label, ed);
+  const sys = SYSTEMS[plan.system] || SYSTEMS.touch;
+  const out = { ...ev, sysName: sys.name };
+  post({ type: 'evaluated', seq, payload: { ev: out, meshes } }, transfer);
+}
+
+let kinCache = null;
+function prepKin(plan) {
+  const key = JSON.stringify(plan);
+  if (kinCache && kinCache.key === key) return kinCache.val;
+  const sys = SYSTEMS[plan.system] || SYSTEMS.touch;
+  const ev = evaluatePlan(S.ctx, plan, { light: false });
+  const ob = buildObstacles(S.seg, [S.id.ids.m1], ev.post.centre, kinEdits(plan, ev));
+  const m1sph = (plan.edits || []).filter((e) => e.label === S.id.ids.m1 && e.type === 'sphere');
+  const body = movingBody(S.seg, S.id.ids.m1, ev, sys, m1sph);
+  const kc = kinContext(S.id, ev, sys);
+  const val = { ev, ob, body, kc, sys };
+  kinCache = { key, val };
+  return val;
+}
+
+function pose(plan, ra, pa, seq) {
+  const { ob, body, kc } = prepKin(plan);
+  const r = poseContacts(kc, ob, body, ra, pa);
+  post({ type: 'pose', seq, payload: r });
+}
+
+function rom(plan, functional, seq) {
+  progress(0.2, 'Taking the thumb through its range of motion');
+  const { ob, body, kc } = prepKin(plan);
+  const r = romSweep(kc, ob, body, { functional });
+  r.sites = r.sites.map((s) => ({ ...s, pts: s.pts.slice(0, 150) }));
+  post({ type: 'rom', seq, payload: { ...r, kin: { centre: kc.centre, shift: kc.shift, m1Axis: kc.m1Axis, cupAxis: kc.cupAxis, coneDeg: kc.coneDeg, side: kc.side } } });
+}
+
+function trim(plan, functional, labels) {
+  progress(0.2, 'Finding the bone that blocks the functional range');
+  const { ob, body, kc } = prepKin(plan);
+  const allow = labels && labels.length ? labels : [S.id.ids.trapezium];
+  const pts = sweptTrim(kc, ob, body, allow, { functional });
+  // group by label
+  const byLabel = new Map();
+  for (const p of pts) {
+    const l = labelAt(p);
+    if (!byLabel.has(l)) byLabel.set(l, []);
+    byLabel.get(l).push(+p[0].toFixed(2), +p[1].toFixed(2), +p[2].toFixed(2));
+  }
+  const edits = [...byLabel.entries()].map(([label, arr]) => ({ type: 'voxels', label, pts: arr, auto: true }));
+  post({ type: 'trimmed', payload: { edits, volumeMm3: pts.length * S.seg.grid.voxel ** 3 } });
+}
+
+const labelAt = (p) => S.ctx.S.label(p);

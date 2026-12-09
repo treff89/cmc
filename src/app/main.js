@@ -1,0 +1,722 @@
+// CMC Planner — page logic. All analysis runs in a Web Worker started from an inlined Blob; nothing is fetched.
+import workerSource from 'worker-source';
+import { PlanViewer } from './viewer.js';
+import { Image2D } from './image2d.js';
+import { RomMap, ROM_COLORS } from './romview.js';
+import { PdfDoc } from './pdf.js';
+import { SYSTEMS, SOURCES, val } from '../cmc/implants.js';
+import { poseRotation, ROM_DEFAULTS } from '../cmc/kinematics.js';
+import { XR_LANDMARKS, xrPlan, xrDefaults } from '../cmc/xrayplan.js';
+import { drrPixel } from '../cmc/drr.js';
+import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+};
+const fmt = (v, d = 1, unit = '') => (Number.isFinite(v) ? `${v.toFixed(d)}${unit}` : '—');
+const sgn = (v, d = 1, unit = ' mm') => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(d)}${unit}` : '—');
+
+const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })));
+const st = {
+  mode: null, a: null, plan: null, ev: null, rom: null, pose: null, seq: 0, romSeq: 0, poseSeq: 0,
+  functional: { ...ROM_DEFAULTS.functional }, view: 'plan', tool: null, brushR: 2, pickBones: false,
+  xr: null, pendingPlan: null, scan: null,
+};
+
+// ───────────────────────── intro: files ─────────────────────────
+const drop = $('#drop');
+$('#btn-files').addEventListener('click', (e) => { e.stopPropagation(); $('#in-files').click(); });
+$('#btn-folder').addEventListener('click', (e) => { e.stopPropagation(); $('#in-folder').click(); });
+$('#btn-plan').addEventListener('click', (e) => { e.stopPropagation(); $('#in-plan').click(); });
+drop.addEventListener('click', () => $('#in-files').click());
+$('#in-files').addEventListener('change', (e) => takeFiles([...e.target.files]));
+$('#in-folder').addEventListener('change', (e) => takeFiles([...e.target.files]));
+$('#in-plan').addEventListener('change', (e) => e.target.files[0] && loadPlanFile(e.target.files[0]));
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', async (e) => {
+  e.preventDefault(); drop.classList.remove('over');
+  const files = await filesFromDrop(e.dataTransfer);
+  if (files.length) takeFiles(files);
+});
+
+async function filesFromDrop(dt) {
+  const items = [...(dt.items || [])].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!items.length) return [...dt.files];
+  const out = [];
+  const walk = (entry) => new Promise((res) => {
+    if (entry.isFile) entry.file((f) => { out.push(f); res(); }, () => res());
+    else if (entry.isDirectory) {
+      const r = entry.createReader(), all = [];
+      const read = () => r.readEntries(async (es) => { if (!es.length) { for (const x of all) await walk(x); res(); } else { all.push(...es); read(); } }, () => res());
+      read();
+    } else res();
+  });
+  for (const it of items) await walk(it);
+  return out;
+}
+
+function showError(msg) { const e = $('#intro-error'); e.textContent = msg; e.hidden = !msg; }
+function progress(f, label) {
+  $('#progress').hidden = false;
+  $('#bar').style.width = `${Math.round(100 * Math.max(0, Math.min(1, f)))}%`;
+  $('#progress-label').textContent = label || 'Working…';
+}
+
+async function takeFiles(files) {
+  showError('');
+  const images = files.filter((f) => /\.(png|jpe?g)$/i.test(f.name) || /^image\/(png|jpeg)$/.test(f.type));
+  if (images.length && images.length === files.length) { await openImageFile(images[0]); return; }
+  progress(0, 'Reading files…');
+  worker.postMessage({ type: 'scan', files });
+}
+
+async function openImageFile(f) {
+  const bmp = await createImageBitmap(f);
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const cx = c.getContext('2d'); cx.drawImage(bmp, 0, 0);
+  const d = cx.getImageData(0, 0, c.width, c.height).data;
+  const gray = new Uint8ClampedArray(c.width * c.height);
+  for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+  startXray({ w: c.width, h: c.height, gray, mmPerPx: null, spacingKind: 'none', view: '', laterality: '', modality: 'image' });
+}
+
+function showSeries(result, message) {
+  st.scan = result;
+  const list = $('#series-list'); list.innerHTML = '';
+  const opts = [];
+  for (const s of result.series || []) opts.push({ kind: 'ct', id: s.id, label: s.label, tag: s.modality || 'CT', ok: s.supported !== false && s.modality === 'CT' });
+  for (const x of result.xrays || []) opts.push({ kind: 'xray', id: x.id, label: x.label, tag: 'X-ray', ok: true });
+  if (!opts.length) { $('#progress').hidden = true; showError(message || 'No CT series or radiograph was found in these files.'); return; }
+  const best = opts.find((o) => o.kind === 'ct' && o.id === result.recommendedId) || opts.find((o) => o.ok) || opts[0];
+  for (const o of opts) {
+    const inp = el('input', { type: 'radio', name: 'series', value: `${o.kind}:${o.id}`, checked: o === best, disabled: !o.ok });
+    list.append(el('label', {}, inp, el('span', { class: 'tag' }, o.tag), o.label));
+  }
+  const rej = (result.rejected || []).length;
+  $('#series-rejected').textContent = rej ? `${rej} other series skipped (${[...new Set(result.rejected.map((r) => r.reason))].slice(0, 2).join('; ')}).` : '';
+  $('#series').hidden = false; $('#progress').hidden = true;
+}
+
+$('#btn-analyze').addEventListener('click', () => {
+  const v = (document.querySelector('input[name=series]:checked') || {}).value;
+  if (!v) return;
+  const [kind, id] = v.split(':');
+  showError('');
+  if (kind === 'ct') { progress(0, 'Decoding images'); worker.postMessage({ type: 'analyze', seriesId: id }); } else { progress(0.2, 'Decoding the radiograph'); worker.postMessage({ type: 'xray', id }); }
+});
+
+// ───────────────────────── worker messages ─────────────────────────
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  if (m.type === 'progress') { if (!$('#intro').hidden) progress(m.fraction, m.label); else hud(m.label); return; }
+  if (m.type === 'error') {
+    if (!$('#intro').hidden) { $('#progress').hidden = true; showError(m.message); } else toast(m.message, 'bad');
+    return;
+  }
+  if (m.type === 'scanned') showSeries(m.result, m.message);
+  else if (m.type === 'analyzed') onAnalyzed(m.payload);
+  else if (m.type === 'evaluated') { if (m.seq === st.seq) onEvaluated(m.payload); }
+  else if (m.type === 'rom') { if (m.seq === st.romSeq) onRom(m.payload); }
+  else if (m.type === 'pose') { if (m.seq === st.poseSeq) onPose(m.payload); }
+  else if (m.type === 'trimmed') onTrimmed(m.payload);
+  else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [] }; renderPanel(); requestEval(); }
+  else if (m.type === 'xray') startXray(m.payload);
+};
+
+// ───────────────────────── app shell ─────────────────────────
+let viewer = null, img2d = null, romMap = null;
+function enterApp() {
+  $('#intro').hidden = true; $('#app').hidden = false; document.body.classList.add('app');
+  if (!viewer) {
+    viewer = new PlanViewer($('#gl'));
+    viewer.onPick = onPick3d;
+    img2d = new Image2D($('#xr'));
+    img2d.labelsOn = true;
+  }
+}
+for (const b of document.querySelectorAll('.vbtn')) b.addEventListener('click', () => setView(b.dataset.view));
+
+function setView(v) {
+  st.view = v;
+  for (const b of document.querySelectorAll('.vbtn')) b.classList.toggle('on', b.dataset.view === v);
+  const is2d = v === 'xray';
+  $('#viewer3d').hidden = is2d; $('#viewer2d').hidden = !is2d;
+  if (is2d) { img2d.resize(); } else { viewer.resize(); viewer.setMode(v === 'motion' ? 'plan' : st.preop ? 'preop' : 'plan'); }
+  if (v !== 'motion' && viewer) { viewer.setM1Matrix(null); viewer.setContacts(null); }
+  if (v === 'motion' && st.mode === 'ct' && !st.rom) requestRom();
+  renderPanel();
+  renderTools();
+}
+
+function hud(text) { const h = $('#hud'); if (!h) return; h.hidden = !text; h.innerHTML = ''; if (text) h.append(text instanceof Node ? text : document.createTextNode(text)); }
+let toastT = 0;
+function toast(msg, kind = '') { const h = $('#hud'); h.hidden = false; h.innerHTML = ''; h.append(el('div', { class: `w ${kind}` }, msg)); clearTimeout(toastT); toastT = setTimeout(() => { if (st.view !== 'motion') h.hidden = true; }, 6000); }
+
+// ───────────────────────── CT case ─────────────────────────
+function onAnalyzed(a) {
+  enterApp();
+  st.mode = 'ct'; st.a = a; st.rom = null; st.pose = null;
+  viewer.setCase(a);
+  $('#case-title').textContent = a.ok ? `${a.side === 'L' ? 'Left' : a.side === 'R' ? 'Right' : ''} thumb · CT` : 'CT — bones not identified';
+  if (!a.ok) {
+    st.pickBones = true;
+    renderPanel(); renderTools();
+    toast(a.warnings.join(' '), 'bad');
+    return;
+  }
+  const pend = st.pendingPlan;
+  st.plan = pend && pend.plan ? { ...pend.plan } : { ...a.plan, lengthTarget: 0 };
+  if (pend && pend.functional) st.functional = { ...pend.functional };
+  st.pendingPlan = null;
+  // X-ray view: CT-derived radiograph with the length landmarks placed automatically
+  if (a.drr) {
+    st.xr = { img: a.drr, mmPerPx: a.drr.mmPerPx, pts: autoDrrLandmarks(a), settings: { ...xrDefaults('touch') }, fromCT: true };
+    img2d.setImage({ w: a.drr.w, h: a.drr.h, gray: a.drr.gray });
+    img2d.defs = XR_LANDMARKS.filter((d) => ['m1head', 'm1base', 'stt', 'm2base', 'm2head', 'arch1', 'arch2', 'arch3', 'beak'].includes(d.key));
+    img2d.points = st.xr.pts;
+    img2d.active = null;
+    img2d.overlay = drawCtOverlay;
+    img2d.onChange = () => { renderPanel(); };
+  }
+  setView('plan');
+  requestEval();
+}
+
+function autoDrrLandmarks(a) {
+  const d = a.drr, P = (p) => drrPixel(d, p), pts = {};
+  pts.m1head = P(a.M1.head); pts.m1base = P(a.M1.base);
+  if (a.anatomy && a.anatomy.stt) pts.stt = P(a.anatomy.stt);
+  if (a.M2) { pts.m2base = P(a.M2.base); pts.m2head = P(a.M2.head); }
+  if (a.arch && a.arch.m2Radial && a.arch.m2Radial.length > 4 && a.M2) {
+    // arch points are in (radial, distal) mm relative to the M2 base
+    const b = P(a.M2.base), toPx = (q) => [b[0] + q[0] / d.mmPerPx, b[1] - q[1] / d.mmPerPx];
+    const r = a.arch.m2Radial, u = a.arch.m1Ulnar;
+    pts.arch1 = toPx(r[r.length - 1]); pts.arch2 = toPx(r[Math.min(2, r.length - 1)]);
+    if (u.length > 4) { pts.arch3 = toPx(u[Math.floor(u.length * 0.75)]); pts.beak = toPx(u[0]); }
+  }
+  return pts;
+}
+
+let evalTimer = 0;
+function requestEval() {
+  clearTimeout(evalTimer);
+  evalTimer = setTimeout(() => {
+    st.seq++;
+    worker.postMessage({ type: 'evaluate', plan: st.plan, seq: st.seq });
+    if (st.view === 'motion') requestRom(400);
+    else st.rom = null;
+  }, 120);
+}
+
+function onEvaluated(p) {
+  st.ev = p.ev;
+  viewer.setPlan(st.plan, p.ev, p.meshes);
+  if (st.view === 'motion' && st.pose) applyPose(st.pose.ra, st.pose.pa, false);
+  renderPanel();
+  renderLegend();
+  if (st.view !== 'motion') hud(null);
+}
+
+let romTimer = 0;
+function requestRom(delay = 0) {
+  clearTimeout(romTimer);
+  romTimer = setTimeout(() => { st.romSeq++; hud('Analysing the range of motion…'); worker.postMessage({ type: 'rom', plan: st.plan, functional: st.functional, seq: st.romSeq }); }, delay);
+}
+
+function onRom(r) {
+  st.rom = r;
+  if (romMap) romMap.set(r);
+  hud(null);
+  renderPanel();
+  if (!st.pose) {
+    // start at the centre of the functional envelope
+    applyPose(st.functional.ra, st.functional.pa);
+  }
+}
+
+function applyPose(ra, pa, fetchContacts = true) {
+  if (!st.a || !st.a.ok || !st.ev) return;
+  st.pose = { ra, pa };
+  const ctx = { m1Axis: st.a.M1.axis, frame: st.a.frame, side: st.a.side };
+  const R = poseRotation(ctx, ra, pa, ROM_DEFAULTS);
+  viewer.setM1Matrix(R);
+  if (romMap) romMap.setPose(st.pose);
+  if (fetchContacts) { st.poseSeq++; worker.postMessage({ type: 'pose', plan: st.plan, ra, pa, seq: st.poseSeq }); }
+}
+
+function onPose(r) {
+  viewer.setContacts(r.contacts);
+  const names = Object.entries(r.labels).map(([l, n]) => `${boneName(+l)} (${n})`).join(', ');
+  const status = r.contacts.length ? `Impingement: thumb against ${names || 'bone'}` : r.cone ? 'Neck outside the mobility cone (neck–cup contact)' : 'Free';
+  hud(el('div', {}, el('b', {}, `RA ${r.ra.toFixed(0)}° · PA ${r.pa.toFixed(0)}°`), el('div', { class: r.contacts.length || r.cone ? 'w bad' : 'w note' }, status), el('div', { class: 'small muted' }, `clearance ${fmt(r.clearance, 1)} mm · neck ${r.coneAng.toFixed(0)}° from the cup axis (limit ${(st.rom ? st.rom.kin.coneDeg / 2 : 58).toFixed(0)}°)`)));
+}
+
+function boneName(l) {
+  if (!st.a) return `bone ${l}`;
+  const names = { m1: 'M1', trapezium: 'trapezium', m2: 'M2', m3: 'M3', trapezoid: 'trapezoid', scaphoid: 'scaphoid' };
+  for (const [k, v] of Object.entries(st.a.ids || {})) if (v === l) return names[k] || k;
+  return `bone #${l}`;
+}
+
+// animation through the functional envelope
+let anim = null;
+function playCircumduction() {
+  if (anim) { cancelAnimationFrame(anim); anim = null; renderTools(); return; }
+  const f = st.functional, t0 = performance.now();
+  const step = (t) => {
+    const a = ((t - t0) / 6000) * 2 * Math.PI;
+    const ra = f.ra + f.rRa * Math.cos(a), pa = f.pa + f.rPa * Math.sin(a);
+    applyPose(ra, pa, false);
+    if (st.rom) {
+      const s = st.rom.ras[1] - st.rom.ras[0];
+      const cell = st.rom.cells.find((c) => Math.abs(c.ra - ra) <= s / 2 && Math.abs(c.pa - pa) <= s / 2);
+      if (cell) hud(el('div', {}, el('b', {}, `RA ${ra.toFixed(0)}° · PA ${pa.toFixed(0)}°`), el('div', { class: cell.what === 'free' ? 'w note' : 'w bad' }, cell.what === 'free' ? 'Free' : cell.what === 'cone' ? 'Neck–cup contact' : `Impingement (${boneName(cell.label)})`)));
+    }
+    if (a < 2 * Math.PI) anim = requestAnimationFrame(step); else { anim = null; renderTools(); applyPose(ra, pa); }
+  };
+  anim = requestAnimationFrame(step);
+  renderTools();
+}
+
+function onPick3d(h, e) {
+  if (st.pickBones) { pickBone(h); return; }
+  if (st.tool === 'brush' && st.mode === 'ct' && st.plan) {
+    const p = h.local.map((x) => +x.toFixed(2));
+    st.plan.edits = [...(st.plan.edits || []), { type: 'sphere', label: h.label, p, r: st.brushR }];
+    st.rom = null;
+    requestEval();
+    return;
+  }
+  void e;
+}
+
+function pickBone(h) {
+  const box = el('div', { class: 'card' }, el('h3', {}, `Bone #${h.label}`), el('p', { class: 'small muted' }, h.role ? `Currently: ${h.role}` : 'Not identified'),
+    el('div', { class: 'toolbar' },
+      el('button', { class: 'btn small', onclick: () => reid({ m1: h.label }) }, 'This is the thumb metacarpal (M1)'),
+      el('button', { class: 'btn small', onclick: () => reid({ extraTrapezium: [...(st.ids2 || []), h.label] }) }, 'Part of the trapezium')));
+  hud(box);
+  $('#hud').style.pointerEvents = 'auto';
+}
+function reid(ids) {
+  st.ids2 = ids.extraTrapezium || st.ids2 || [];
+  $('#hud').style.pointerEvents = '';
+  hud('Re-identifying the bones…');
+  worker.postMessage({ type: 'reidentify', ids: { m1: ids.m1 || (st.a && st.a.ids && st.a.ids.m1) || null, extraTrapezium: st.ids2 } });
+  st.pickBones = false;
+}
+
+function onTrimmed(p) {
+  if (!p.edits.length) { toast('Nothing to trim: no bone blocks the functional envelope.', 'note'); return; }
+  st.plan.edits = [...(st.plan.edits || []).filter((e) => !e.auto), ...p.edits];
+  toast(`Removed ${p.volumeMm3.toFixed(0)} mm³ of bone (osteophytes / rim) that blocked the functional range.`, 'note');
+  st.rom = null;
+  requestEval();
+  requestRom(200);
+}
+
+// ───────────────────────── panel ─────────────────────────
+function field(label, input, extra = null) { return el('label', { class: 'fld' }, el('span', {}, label, extra), input); }
+function num(value, step, onInput, { min = null, max = null } = {}) {
+  return el('input', { type: 'number', value: Number.isFinite(value) ? value : 0, step, min, max, oninput: (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) onInput(v); } });
+}
+function select(options, value, onChange) {
+  const s = el('select', { onchange: (e) => onChange(e.target.value) });
+  for (const o of options) s.append(el('option', { value: o.value, selected: o.value === value }, o.label));
+  return s;
+}
+const estTag = (prov) => (prov === 'estimated' ? el('span', { class: 'est', title: 'Not published by the manufacturer: estimated' }, 'est.') : prov === 'measured' ? el('span', { class: 'est', title: 'Measured on calibrated radiographs (not published)' }, 'meas.') : null);
+
+function renderPanel() {
+  const P = $('#panel');
+  P.innerHTML = '';
+  if (st.mode === 'xray') { renderXrayPanel(P); return; }
+  if (!st.a) return;
+  if (!st.a.ok || st.pickBones) {
+    P.append(el('div', { class: 'card' }, el('h3', {}, 'Identify the bones'), el('p', { class: 'small' }, 'Click the thumb metacarpal, then its trapezium piece(s), in the 3D view and choose what they are.'), ...(st.a.warnings || []).map((w) => el('div', { class: 'w' }, w))));
+    return;
+  }
+  const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
+  const upd = (fn) => { fn(); st.rom = null; requestEval(); };
+  if (st.view === 'xray') { renderLengthCard(P); renderWarnings(P); return; }
+  if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
+  // implant
+  const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { plan.cup.id = v; }));
+  const stemSel = select(sys.stems.map((s) => ({ value: s.id, label: `${s.id} · ${val(s.length)} mm${s.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.stem.id, (v) => upd(() => { plan.stem.id = v; }));
+  const neckSel = select(sys.necks.map((n) => ({ value: n.id, label: `${n.label}${n.length.prov === 'estimated' ? ' (est.)' : ''}` })), plan.neck.id, (v) => upd(() => { plan.neck.id = v; }));
+  const sysSel = select(Object.values(SYSTEMS).map((s) => ({ value: s.key, label: `${s.name} — ${s.maker}` })), plan.system, (v) => { worker.postMessage({ type: 'auto', system: v, lengthTarget: plan.lengthTarget || 0 }); });
+  const fits = ev && ev.stemFits ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...ev.stemFits.map((f) => el('th', {}, f.id))),
+    el('tr', {}, el('td', {}, 'canal fill'), ...ev.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= 0.79 ? 'ok' : '' }, `${Math.round(100 * f.fill)}%`)))) : null;
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Implant', el('span', { class: 'spacer' }), el('button', { class: 'btn small', title: 'Recompute the automatic plan (cup position, stem size, neck length)', onclick: () => worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget || 0 }) }, 'Auto plan')),
+    field('System', sysSel),
+    el('div', { class: 'grid2' }, field('Cup', cupSel), field('Stem', stemSel, estTag(stemOf(sys, plan.stem.id).length.prov))),
+    fits,
+    el('div', { class: 'grid2' }, field('Neck', neckSel), field('Neck offset rotation (°)', num(plan.neck.rot || 0, 15, (v) => upd(() => { plan.neck.rot = v; })))),
+    el('p', { class: 'src' }, sys.srcNote)));
+  // position
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Position and resection'),
+    el('div', { class: 'grid2' },
+      field('Cup radial(+)/ulnar tilt °', num(plan.cup.incRU, 1, (v) => upd(() => { plan.cup.incRU = v; }))),
+      field('Cup dorsal(+)/palmar tilt °', num(plan.cup.incDP, 1, (v) => upd(() => { plan.cup.incDP = v; }))),
+      field('Cup shift radial (mm)', num(plan.cup.shiftR, 0.5, (v) => upd(() => { plan.cup.shiftR = v; }))),
+      field('Cup shift palmar (mm)', num(plan.cup.shiftP, 0.5, (v) => upd(() => { plan.cup.shiftP = v; }))),
+      field('Cup depth / trapezium cut (mm)', num(plan.cup.depth, 0.5, (v) => upd(() => { plan.cup.depth = v; }))),
+      field('M1 resection from base (mm)', num(plan.m1Cut.t, 0.5, (v) => upd(() => { plan.m1Cut.t = v; })))),
+    el('div', { class: 'grid2' },
+      field('Volar beak cut', select([{ value: 'on', label: 'yes (oblique, technique)' }, { value: 'off', label: 'no' }], (plan.beak && plan.beak.on === false) ? 'off' : 'on', (v) => upd(() => { plan.beak = { ...(plan.beak || {}), on: v === 'on' }; }))),
+      field('Beak cut offset palmar (mm)', num((plan.beak && plan.beak.offset) ?? 3.5, 0.5, (v) => upd(() => { plan.beak = { ...(plan.beak || {}), offset: v }; })))),
+    el('p', { class: 'src' }, `Cup tilts relative to the ${ev && ev.cupInc ? (ev.cupInc.ref === 'PAST' ? 'proximal (scaphotrapezial) articular surface of the trapezium' : 'distal trapezial surface') : 'trapezium'}; Brauns 2019: no dorsal tilt, radial/ulnar ≤ 20°.`)));
+  renderLengthCard(P);
+  renderChecks(P);
+  renderWarnings(P);
+}
+
+function renderLengthCard(P) {
+  const ev = st.ev, plan = st.plan;
+  const L = ev ? ev.length.lengtheningMm : NaN, target = plan.lengthTarget || 0;
+  const cls = !Number.isFinite(L) ? '' : L > target + 2 ? 'bad' : L > target + 1 || L < target - 2 ? 'warn' : 'good';
+  const x = st.xr && st.xr.fromCT ? xrPlan(st.xr.pts, st.xr.mmPerPx, { ...xrDefaults(plan.system) }) : null;
+  const arch = x && x.arch, led = x && x.ledoux;
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Length'),
+    el('div', { class: 'kv' },
+      el('span', { class: 'k' }, 'Lengthening of the thumb column'), el('span', { class: `v ${cls}` }, sgn(L)),
+      el('span', { class: 'k' }, 'Translation across the M1 axis (reduction)'), el('span', { class: 'v' }, ev ? fmt(ev.length.lateralMm, 1, ' mm') : '—'),
+      el('span', { class: 'k' }, 'M1 left after resection'), el('span', { class: 'v' }, ev ? fmt(ev.resection && ev.resection.m1RemainingMm, 1, ' mm') : '—'),
+      el('span', { class: 'k' }, 'M1–M2 arch: M1 shortening'), el('span', { class: 'v' }, arch && Number.isFinite(arch.deficitMm) ? sgn(arch.deficitMm) : '—'),
+      el('span', { class: 'k' }, 'Ledoux M1/M2 ratio (pre → post)'), el('span', { class: 'v' }, led ? `${led.ratio.toFixed(2)} → ${((led.columnMm + (L || 0)) / led.m2Mm).toFixed(2)}` : '—')),
+    field('Target lengthening (mm)', num(target, 0.5, (v) => { plan.lengthTarget = v; requestEval(); }), el('span', { class: 'faint' }, ' — 0 = iso-length')),
+    el('div', { class: 'toolbar' },
+      el('button', { class: 'btn small', disabled: !(arch && Number.isFinite(arch.deficitMm)), onclick: () => { plan.lengthTarget = Math.max(0, Math.round(arch.deficitMm * 2) / 2); worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget }); } }, 'Use the arch as target'),
+      el('button', { class: 'btn small ghost', onclick: () => setView('xray') }, 'Adjust the arch on the X-ray view')),
+    st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, 'The arch points were placed automatically on the CT-derived radiograph. The thumb is not in the standard radiographic position on a CT, so check and drag them on the X-ray view (or measure the arch on the pre-op radiograph) before using the arch as the target.') : null,
+    el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (an arch broken by M1 collapse → lengthen by the deficit; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension, de Quervain).')));
+}
+
+function renderChecks(P) {
+  const ev = st.ev, an = st.a.anatomy || {};
+  if (!ev) return;
+  const cov = ev.cupCover || {};
+  P.append(el('div', { class: 'card' },
+    el('h3', {}, 'Checks'),
+    el('div', { class: 'kv' },
+      el('span', { class: 'k' }, 'Cup inside the trapezium'), el('span', { class: `v ${cov.outsidePct > 5 ? 'bad' : cov.outsidePct > 1 ? 'warn' : 'good'}` }, fmt(100 - (cov.outsidePct || 0), 0, '%')),
+      el('span', { class: 'k' }, 'Bone wall < 1 mm'), el('span', { class: `v ${cov.thinPct > 15 ? 'warn' : ''}` }, fmt(cov.thinPct, 0, '%')),
+      el('span', { class: 'k' }, 'Cup centre to distal-surface centre'), el('span', { class: `v ${ev.cupToDastMm > 3 ? 'warn' : ''}` }, fmt(ev.cupToDastMm, 1, ' mm')),
+      el('span', { class: 'k' }, 'Cup tilt (radial / dorsal)'), el('span', { class: 'v' }, ev.cupInc ? `${fmt(ev.cupInc.ru, 0, '°')} / ${fmt(ev.cupInc.dp, 0, '°')} vs ${ev.cupInc.ref}` : '—'),
+      el('span', { class: 'k' }, 'Trapezium under the cup pole'), el('span', { class: `v ${ev.poleToSttMm < 2 ? 'bad' : ''}` }, fmt(ev.poleToSttMm, 1, ' mm')),
+      el('span', { class: 'k' }, `Stem ${ev.ids.stem}: canal fill`), el('span', { class: `v ${ev.stemFill && ev.stemFill.fill > 1.08 ? 'bad' : ''}` }, ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'),
+      el('span', { class: 'k' }, 'TRAST angle / M2 facet'), el('span', { class: `v ${an.trastAngle >= 35 ? 'warn' : ''}` }, `${fmt(an.trastAngle, 0, '°')} / ${fmt(an.m2facetMm, 1, ' mm')}`),
+      el('span', { class: 'k' }, 'Pre-op subluxation of M1'), el('span', { class: 'v' }, fmt(an.subluxationMm, 1, ' mm')))));
+}
+
+function renderWarnings(P) {
+  const ev = st.ev;
+  const ws = [...(st.a.warnings || []).map((w) => ['note', w]), ...((ev && ev.warnings) || []).map((w) => ['bad', w]), ...((ev && ev.notes) || []).map((w) => ['note', w])];
+  if (!ws.length) return;
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'Warnings and notes'), el('div', { class: 'warnings' }, ws.map(([k, w]) => el('div', { class: `w ${k}` }, w)))));
+}
+
+function renderMotion(P) {
+  const card = el('div', { class: 'card' }, el('h3', {}, 'Impingement map', el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => requestRom() }, 'Recompute')));
+  const cv = el('canvas', { id: 'rom' });
+  card.append(cv);
+  romMap = new RomMap(cv);
+  romMap.onPick = (c) => applyPose(c.ra, c.pa);
+  if (st.rom) romMap.set(st.rom);
+  if (st.pose) romMap.setPose(st.pose);
+  const r = st.rom;
+  card.append(el('div', { class: 'legend-inline small' }, ...[['reach', 'free (reachable)'], ['bone', 'bone impingement'], ['implant', 'implant on bone'], ['cone', 'neck–cup (mobility cone)']].map(([k, t]) => el('span', {}, el('span', { class: 'sw', 'data-c': k }), ` ${t}   `))));
+  if (r) {
+    const blocked = Object.entries(r.blockedBy).map(([k, n]) => { const [what, l] = k.split(':'); return `${what === 'cone' ? 'neck–cup contact' : `${what === 'implant' ? 'implant vs ' : ''}${boneName(+l)}`}: ${n}`; });
+    card.append(el('div', { class: 'kv' },
+      el('span', { class: 'k' }, 'Functional envelope free of impingement'), el('span', { class: `v ${r.envelopeFreePct < 70 ? 'bad' : r.envelopeFreePct < 90 ? 'warn' : 'good'}` }, fmt(r.envelopeFreePct, 0, '%')),
+      el('span', { class: 'k' }, 'Blocked positions in the envelope'), el('span', { class: 'v' }, `${r.envelopeBlocked} / ${r.envelopeCells}`)),
+    blocked.length ? el('p', { class: 'small muted' }, `Blocked by — ${blocked.join(' · ')}`) : null,
+    el('ul', { class: 'sites' }, r.sites.slice(0, 5).map((s) => el('li', {}, `${s.kind === 0 ? 'M1' : s.kind === 1 ? 'Neck' : 'Collar'} against ${boneName(s.label)} (${s.n} contact points)`))));
+  }
+  const f = st.functional;
+  const setF = (k) => (v) => { st.functional = { ...st.functional, [k]: v }; requestRom(250); };
+  card.append(el('div', { class: 'grid2' },
+    field('Envelope centre: radial abd. °', num(f.ra, 5, setF('ra'))), field('± radial °', num(f.rRa, 5, setF('rRa'))),
+    field('Envelope centre: palmar abd. °', num(f.pa, 5, setF('pa'))), field('± palmar °', num(f.rPa, 5, setF('rPa')))));
+  paintSwatches(card);
+  card.append(el('p', { class: 'src' }, 'Angles of the M1 axis relative to M2: radial abduction in the plane of the palm, palmar abduction out of it; pronation follows opposition. The dashed ellipse is an assumed functional range (edit it). Click the map to pose the thumb.'));
+  P.append(card);
+  // tools
+  const edits = st.plan.edits || [];
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'Osteophytes'),
+    el('div', { class: 'toolbar' },
+      el('button', { class: `btn small ${st.tool === 'brush' ? 'primary' : ''}`, onclick: () => { st.tool = st.tool === 'brush' ? null : 'brush'; renderPanel(); renderTools(); } }, st.tool === 'brush' ? 'Brush on — click bone' : 'Remove bone (brush)'),
+      field('radius (mm)', num(st.brushR, 0.5, (v) => { st.brushR = v; })),
+      el('button', { class: 'btn small', onclick: () => worker.postMessage({ type: 'trim', plan: st.plan, functional: st.functional }) }, 'Auto-trim what blocks the envelope'),
+      el('button', { class: 'btn small ghost', disabled: !edits.length, onclick: () => { st.plan.edits = edits.slice(0, -1); st.rom = null; requestEval(); requestRom(300); } }, 'Undo last'),
+      el('button', { class: 'btn small ghost', disabled: !edits.length, onclick: () => { st.plan.edits = []; st.rom = null; requestEval(); requestRom(300); } }, 'Clear')),
+    el('p', { class: 'small muted' }, `${edits.length} edit${edits.length === 1 ? '' : 's'}: ${edits.filter((e) => e.type === 'sphere').length} brush, ${edits.filter((e) => e.auto).length} automatic. Auto-trim removes trapezium bone swept by the thumb in the functional envelope (+0.6 mm).`)));
+}
+
+function renderTools() {
+  const t = $('#view-tools'); t.innerHTML = '';
+  if (st.mode !== 'ct' || !st.a || !st.a.ok) return;
+  if (st.view === 'plan') {
+    t.append(el('div', { class: 'chips' },
+      el('button', { class: `chip ${!st.preop ? 'on' : ''}`, onclick: () => { st.preop = false; viewer.setMode('plan'); renderTools(); } }, 'Planned'),
+      el('button', { class: `chip ${st.preop ? 'on' : ''}`, onclick: () => { st.preop = true; viewer.setMode('preop'); renderTools(); } }, 'Pre-op'),
+      el('button', { class: `chip ${viewer.ghost ? 'on' : ''}`, onclick: () => { viewer.setGhost(!viewer.ghost); renderTools(); } }, 'Removed bone'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('palmar') }, 'Palmar'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('radial') }, 'Radial'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('dorsal') }, 'Dorsal'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('distal') }, 'Axial'),
+      el('button', { class: `chip ${st.pickBones ? 'on' : ''}`, onclick: () => { st.pickBones = !st.pickBones; renderTools(); if (st.pickBones) toast('Click a bone to re-assign it (M1 or trapezium).', 'note'); } }, 'Fix bones')));
+  } else if (st.view === 'motion') {
+    t.append(el('div', { class: 'chips' },
+      el('button', { class: `chip ${anim ? 'on' : ''}`, onclick: playCircumduction }, anim ? 'Stop' : 'Play circumduction'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('palmar') }, 'Palmar'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('radial') }, 'Radial'),
+      el('button', { class: 'chip', onclick: () => viewer.frameView('distal') }, 'Axial')));
+  }
+}
+
+function renderLegend() {
+  const L = $('#legend'); L.innerHTML = '';
+  const items = [['#7fb4ff', 'M1'], ['#f0c27a', 'trapezium'], ['#b8d9a8', 'M2'], ['#e0a0c8', 'trapezoid'], ['#d6d38a', 'scaphoid'], ['#ff8a65', 'removed bone'], ['#ff2d2d', 'contact']];
+  for (const [c, t] of items) { const sw = el('span', { class: 'sw' }); sw.dataset.c = c; L.append(el('div', {}, sw, t)); }
+  paintSwatches(L);
+}
+function paintSwatches(root) { for (const s of root.querySelectorAll('.sw')) { const c = s.dataset.c; s.style.background = ROM_COLORS[c] || c; } }
+
+// CT X-ray view overlay: projected implant outlines + arch circle + Ledoux column
+function drawCtOverlay(c, P, dpr) {
+  if (!st.ev || !st.a || !st.a.drr) return;
+  const d = st.a.drr, ev = st.ev, sh = ev.post.translate;
+  const proj = (p) => P(drrPixel(d, p));
+  const sys = SYSTEMS[st.plan.system] || SYSTEMS.touch;
+  // cup silhouette (fixed)
+  const cup = cupOf(sys, st.plan.cup.id), prof = cupProfile(sys, cup), a = ev.cup.axis, u = ev.cup.radialU, v = ev.cup.palmarU;
+  const pts = [];
+  for (let k = 0; k < 24; k++) { const ph = (k / 24) * 2 * Math.PI; for (const [r, z] of prof) pts.push(proj(add3(ev.cup.rim, add3(mul3(add3(mul3(u, Math.cos(ph)), mul3(v, Math.sin(ph))), r), mul3(a, z))))); }
+  fillHull(c, pts, 'rgba(220,230,240,0.85)');
+  // stem (moves with M1: post-op translation)
+  const stem = stemOf(sys, st.plan.stem.id), sp = [];
+  for (let t = 0; t <= val(stem.length); t += 1) { const sec = stemSection(stem, Math.min(t, val(stem.length) - 0.01)); for (let k = 0; k < 12; k++) { const ph = (k / 12) * 2 * Math.PI; sp.push(proj(add3(add3(ev.stem.top, sh), add3(mul3(ev.stem.axis, t), add3(mul3(ev.stem.wDir, Math.cos(ph) * sec.w / 2), mul3(ev.stem.dDir, Math.sin(ph) * sec.d / 2)))))); } }
+  fillHull(c, sp, 'rgba(190,200,210,0.75)');
+  const T = proj(add3(ev.stem.top, sh)), H = proj(add3(ev.neck.head, sh));
+  c.strokeStyle = 'rgba(230,236,242,0.95)'; c.lineWidth = 2.5 * dpr; c.beginPath(); c.moveTo(...T); c.lineTo(...H); c.stroke();
+  c.beginPath(); c.arc(H[0], H[1], 3 * dpr, 0, 2 * Math.PI); c.fillStyle = '#fff'; c.fill();
+  // arch
+  const x = xrPlan(st.xr.pts, st.xr.mmPerPx, { ...xrDefaults(st.plan.system) });
+  if (x.arch) { const ci = x.arch.circle, cc = P(ci.c), r = ci.r * (P([1, 0])[0] - P([0, 0])[0]); c.beginPath(); c.arc(cc[0], cc[1], r, 0, 2 * Math.PI); c.setLineDash([6 * dpr, 4 * dpr]); c.strokeStyle = '#ff9bd2'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]); }
+}
+const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul3 = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+function fillHull(c, pts, color) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  const h = lo.slice(0, -1).concat(hi.slice(0, -1));
+  if (h.length < 3) return;
+  c.beginPath(); c.moveTo(...h[0]); for (const q of h.slice(1)) c.lineTo(...q); c.closePath(); c.fillStyle = color; c.fill();
+}
+
+// ───────────────────────── X-ray mode ─────────────────────────
+function startXray(img) {
+  enterApp();
+  st.mode = 'xray';
+  st.a = null; st.ev = null;
+  const settings = { ...xrDefaults('touch') };
+  const mm = img.mmPerPx ? img.mmPerPx / (img.spacingKind === 'imager' ? settings.magnification : 1) : null;
+  st.xr = { img, mmPerPx: mm, pts: {}, settings, calib: null, fromCT: false };
+  if (st.pendingPlan && st.pendingPlan.xr) { Object.assign(st.xr, st.pendingPlan.xr); st.pendingPlan = null; }
+  $('#case-title').textContent = `X-ray${img.laterality ? ` · ${img.laterality === 'L' ? 'left' : img.laterality === 'R' ? 'right' : img.laterality}` : ''}${img.view ? ` · ${img.view}` : ''}`;
+  for (const b of document.querySelectorAll('.vbtn')) b.hidden = b.dataset.view !== 'xray';
+  setView('xray');
+  img2d.setImage(img);
+  img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: true }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: true }, ...XR_LANDMARKS];
+  img2d.points = st.xr.pts;
+  img2d.advance();
+  img2d.overlay = drawXrOverlay;
+  img2d.onChange = () => renderPanel();
+  renderPanel();
+}
+
+function xrResult() {
+  const x = st.xr;
+  if (x.calib && x.pts.cal1 && x.pts.cal2) { const dpx = Math.hypot(x.pts.cal1[0] - x.pts.cal2[0], x.pts.cal1[1] - x.pts.cal2[1]); if (dpx > 5) x.mmPerPx = x.calib / dpx; }
+  return xrPlan(x.pts, x.mmPerPx, x.settings);
+}
+
+function drawXrOverlay(c, P, dpr) {
+  const r = st.xr && xrResult();
+  if (!r || !r.ok) return;
+  const poly = (pts, fill, stroke) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(...P(p)) : c.moveTo(...P(p)))); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1.5 * dpr; c.stroke(); } };
+  const line = (a, b, col, w = 1.5, dash = null) => { c.beginPath(); c.moveTo(...P(a)); c.lineTo(...P(b)); c.strokeStyle = col; c.lineWidth = w * dpr; if (dash) c.setLineDash(dash.map((x) => x * dpr)); c.stroke(); c.setLineDash([]); };
+  const s = r.shapes;
+  line(s.axis[0], s.axis[1], 'rgba(127,180,255,0.7)', 1, [4, 3]);
+  line(s.cut[0], s.cut[1], '#ff8a65', 2);
+  line(s.dastLine[0], s.dastLine[1], 'rgba(240,194,122,0.8)', 1, [4, 3]);
+  poly(s.cup, 'rgba(220,230,240,0.55)', '#e6edf3');
+  poly(s.stem, 'rgba(190,200,210,0.45)', '#cfd8e0');
+  line(s.neck[0], s.neck[1], '#e6edf3', 3);
+  const hp = P(s.head); c.beginPath(); c.arc(hp[0], hp[1], 3.5 * dpr, 0, 2 * Math.PI); c.fillStyle = '#fff'; c.fill();
+  const cp = P(s.centre); c.beginPath(); c.arc(cp[0], cp[1], 4 * dpr, 0, 2 * Math.PI); c.strokeStyle = '#ff5252'; c.lineWidth = 2 * dpr; c.stroke();
+  line(s.head, s.headPost, '#ffd54a', 1.5, [3, 3]);
+  if (r.arch) { const cc = P(r.arch.circle.c), rr = r.arch.circle.r * (P([1, 0])[0] - P([0, 0])[0]); c.beginPath(); c.arc(cc[0], cc[1], rr, 0, 2 * Math.PI); c.setLineDash([6 * dpr, 4 * dpr]); c.strokeStyle = '#ff9bd2'; c.lineWidth = 1.5 * dpr; c.stroke(); c.setLineDash([]); }
+}
+
+function renderXrayPanel(P) {
+  const x = st.xr, r = xrResult(), sysKey = x.settings.system, sys = SYSTEMS[sysKey];
+  const upd = (fn) => { fn(); img2d.draw(); renderPanel(); };
+  // calibration
+  const calib = el('div', { class: 'card' }, el('h3', {}, 'Calibration'),
+    el('p', { class: 'small' }, x.mmPerPx ? `${x.mmPerPx.toFixed(4)} mm per pixel ${x.calib ? '(from your known length)' : x.img.spacingKind === 'imager' ? `(detector spacing ÷ magnification ${x.settings.magnification})` : x.img.spacingKind === 'pixel' ? '(DICOM pixel spacing)' : ''}` : 'Not calibrated: place the two calibration points on an object of known size (marker ball, ruler) and enter its length.'),
+    el('div', { class: 'grid2' },
+      field('Known length (mm)', num(x.calib || 0, 0.5, (v) => upd(() => { x.calib = v > 0 ? v : null; }))),
+      x.img.spacingKind === 'imager' ? field('Magnification', num(x.settings.magnification, 0.01, (v) => upd(() => { x.settings.magnification = v; x.mmPerPx = x.img.mmPerPx / v; }))) : el('span')));
+  P.append(calib);
+  // landmarks
+  const steps = el('div', { class: 'steps' }, img2d.defs.map((d) => el('button', { class: `${x.pts[d.key] ? 'done' : ''} ${img2d.active === d.key ? 'on' : ''}`, onclick: () => { img2d.active = d.key; img2d.draw(); renderPanel(); } }, `${d.label}${d.optional ? ' (optional)' : ''}`)));
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'Landmarks', el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => { for (const k of Object.keys(x.pts)) delete x.pts[k]; img2d.advance(); img2d.draw(); renderPanel(); } }, 'Clear')), el('p', { class: 'small muted' }, img2d.active ? `Click: ${img2d.defs.find((d) => d.key === img2d.active).label}` : 'All required landmarks placed. Click a step to re-place it, or drag points.'), steps));
+  // implant
+  const s = x.settings;
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'Implant'),
+    field('System', select(Object.values(SYSTEMS).map((q) => ({ value: q.key, label: `${q.name} — ${q.maker}` })), sysKey, (v) => upd(() => { Object.assign(s, xrDefaults(v), { magnification: s.magnification, lengthTarget: s.lengthTarget }); }))),
+    el('div', { class: 'grid2' },
+      field('Cup', select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)}` })), s.cup, (v) => upd(() => { s.cup = v; }))),
+      field('Stem', select([{ value: 'auto', label: `auto${r.ok && s.autoStem ? ` (${r.ids.stem})` : ''}` }, ...sys.stems.map((q) => ({ value: q.id, label: `${q.id} · ${val(q.length)} mm` }))], s.autoStem ? 'auto' : s.stem, (v) => upd(() => { s.autoStem = v === 'auto'; if (v !== 'auto') s.stem = v; }))),
+      field('Neck', select(sys.necks.map((n) => ({ value: n.id, label: n.label })), s.neck, (v) => upd(() => { s.neck = v; }))),
+      field('Neck offset seen in this view (°)', num(s.neckInView, 15, (v) => upd(() => { s.neckInView = v; }))),
+      field('M1 resection from base (mm)', num(s.cutMm, 0.5, (v) => upd(() => { s.cutMm = v; }))),
+      field('Cup depth below the surface (mm)', num(s.cupDepth, 0.5, (v) => upd(() => { s.cupDepth = v; }))),
+      field('Cup tilt (°)', num(s.cupTilt, 1, (v) => upd(() => { s.cupTilt = v; }))),
+      field('Target lengthening (mm)', num(s.lengthTarget, 0.5, (v) => upd(() => { s.lengthTarget = v; })))),
+    r.stemFits && r.stemFits.length ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...r.stemFits.map((f) => el('th', {}, f.id))), el('tr', {}, el('td', {}, 'canal fill'), ...r.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= 0.79 ? 'ok' : '' }, Number.isFinite(f.fill) ? `${Math.round(100 * f.fill)}%` : '—')))) : null,
+    el('p', { class: 'src' }, `${sys.srcNote} Neck offset: a 15° neck turned toward the palm is seen almost end-on on an AP view (0°) and fully on a lateral view (±90° → ±15°).`)));
+  if (r.ok) {
+    const L = r.mm.lengthening, tgt = s.lengthTarget || 0;
+    P.append(el('div', { class: 'card' }, el('h3', {}, 'Result'),
+      el('div', { class: 'kv' },
+        el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L)),
+        el('span', { class: 'k' }, 'Lateral translation of M1'), el('span', { class: 'v' }, fmt(r.mm.lateral, 1, ' mm')),
+        el('span', { class: 'k' }, 'Trapezium height (DAST–STT)'), el('span', { class: 'v' }, fmt(r.mm.trapHeight, 1, ' mm')),
+        el('span', { class: 'k' }, 'Trapezium under the cup pole'), el('span', { class: `v ${r.mm.poleToStt < 2 ? 'bad' : ''}` }, fmt(r.mm.poleToStt, 1, ' mm')),
+        el('span', { class: 'k' }, 'M1 length (base–head)'), el('span', { class: 'v' }, fmt(r.mm.m1Length, 1, ' mm')),
+        el('span', { class: 'k' }, 'Ledoux M1/M2 ratio (pre → post)'), el('span', { class: 'v' }, r.ledoux ? `${r.ledoux.ratio.toFixed(2)} → ${r.ledoux.ratioPost.toFixed(2)}` : '—'),
+        el('span', { class: 'k' }, 'M1–M2 arch: M1 shortening'), el('span', { class: 'v' }, r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—')),
+      r.arch && Number.isFinite(r.arch.deficitMm) ? el('button', { class: 'btn small', onclick: () => upd(() => { s.lengthTarget = Math.max(0, Math.round(r.arch.deficitMm * 2) / 2); }) }, 'Use the arch as target') : null,
+      el('div', { class: 'warnings' }, r.warnings.map((w) => el('div', { class: 'w bad' }, w)))));
+  } else if (r.missing && r.missing.length) P.append(el('div', { class: 'w note' }, `Place: ${r.missing.map((k) => (XR_LANDMARKS.find((d) => d.key === k) || {}).short || k).join(', ')}`));
+}
+
+// ───────────────────────── save / load / report ─────────────────────────
+$('#btn-json').addEventListener('click', () => {
+  const data = { app: 'cmc-planner', v: 1, savedAt: new Date().toISOString(), mode: st.mode };
+  if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint() });
+  if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib };
+  download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `cmc-plan-${new Date().toISOString().slice(0, 10)}.json`);
+});
+
+function fingerprint() { return st.a && st.a.ok ? { m1LengthMm: +st.a.M1.length.toFixed(1), voxel: st.a.voxel, side: st.a.side } : null; }
+
+async function loadPlanFile(f) {
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.app !== 'cmc-planner') throw new Error('Not a CMC Planner file.');
+    if (st.mode === 'ct' && data.plan) {
+      const fp = fingerprint();
+      if (data.fingerprint && fp && Math.abs(data.fingerprint.m1LengthMm - fp.m1LengthMm) > 2) toast('This plan was made on a different scan (M1 length differs); positions may not match.', 'bad');
+      st.plan = data.plan; if (data.functional) st.functional = data.functional; st.rom = null; renderPanel(); requestEval();
+    } else if (st.mode === 'xray' && data.xr) { Object.assign(st.xr, data.xr); img2d.points = st.xr.pts; img2d.draw(); renderPanel(); }
+    else { st.pendingPlan = data; showError(''); progress(0, `Plan loaded (${data.mode === 'xray' ? 'X-ray' : 'CT'}). Now open the same ${data.mode === 'xray' ? 'radiograph' : 'CT'}; the plan will be applied.`); $('#bar').style.width = '0'; }
+  } catch (e) { (st.mode ? toast : showError)(`Could not read the plan: ${e.message}`, 'bad'); }
+}
+
+function download(blob, name) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+$('#btn-pdf').addEventListener('click', async () => {
+  try { download(await buildReport(), `cmc-plan-${new Date().toISOString().slice(0, 10)}.pdf`); } catch (e) { console.error(e); toast(`PDF failed: ${e.message}`, 'bad'); }
+});
+
+async function buildReport() {
+  const doc = new PdfDoc();
+  doc.heading('Thumb CMC arthroplasty plan', 18);
+  doc.para(`Generated ${new Date().toLocaleString()} by CMC Planner (in-browser, offline). Planning aid only — not a medical device; verify against the images and the manufacturer's templates.`, { size: 9, color: [0.4, 0.4, 0.45] });
+  if (st.mode === 'ct' && st.ev) {
+    const ev = st.ev, plan = st.plan, sys = SYSTEMS[plan.system];
+    const cup = cupOf(sys, plan.cup.id), stem = stemOf(sys, plan.stem.id), neck = sys.necks.find((n) => n.id === plan.neck.id);
+    doc.para(`Source: CT${st.a.series && st.a.series.label ? ` (${st.a.series.label})` : ''}. ${st.a.side === 'L' ? 'Left' : st.a.side === 'R' ? 'Right' : ''} thumb.`, { size: 10 });
+    doc.heading('Implant', 13);
+    doc.table([
+      ['System', `${sys.name} (${sys.maker})`],
+      ['Cup', `${cup.shape} ${val(cup.d)} mm (height ${val(cup.h)} mm) ${cup.ref || ''}`],
+      ['Stem', `size ${stem.id} (length ${val(stem.length)} mm${stem.length.prov !== 'published' ? ', ' + stem.length.prov : ''})`],
+      ['Neck', `${neck.label}, offset rotation ${plan.neck.rot || 0}°`],
+      ['M1 resection', `${plan.m1Cut.t.toFixed(1)} mm from the base, perpendicular to the M1 axis; volar beak cut ${plan.beak && plan.beak.on === false ? 'no' : 'yes'}`],
+      ['Cup tilt', ev.cupInc ? `${ev.cupInc.ru.toFixed(0)}° radial, ${ev.cupInc.dp.toFixed(0)}° dorsal (vs ${ev.cupInc.ref})` : '—'],
+      ['Cup shift / depth', `${plan.cup.shiftR} mm radial, ${plan.cup.shiftP} mm palmar, depth ${plan.cup.depth} mm`],
+    ]);
+    doc.heading('Length and checks', 13);
+    const L = ev.length.lengtheningMm, t = plan.lengthTarget || 0;
+    doc.table([
+      ['Lengthening of the thumb column', sgn(L), L > t + 2 ? 'bad' : L > t + 1 ? 'warn' : null],
+      ['Target lengthening', sgn(t)],
+      ['Lateral translation (reduction)', fmt(ev.length.lateralMm, 1, ' mm')],
+      ['Cup inside the trapezium', fmt(100 - ev.cupCover.outsidePct, 0, '%'), ev.cupCover.outsidePct > 5 ? 'bad' : null],
+      ['Cup centre to distal-surface centre', fmt(ev.cupToDastMm, 1, ' mm')],
+      ['Trapezium under the cup pole', fmt(ev.poleToSttMm, 1, ' mm'), ev.poleToSttMm < 2 ? 'bad' : null],
+      ['Stem canal fill', ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'],
+      ...(st.rom ? [['Functional envelope free of impingement', fmt(st.rom.envelopeFreePct, 0, '%'), st.rom.envelopeFreePct < 70 ? 'bad' : st.rom.envelopeFreePct < 90 ? 'warn' : null]] : []),
+    ]);
+    if (ev.warnings.length || ev.notes.length) { doc.heading('Warnings', 12); for (const w of ev.warnings) doc.para(`• ${w}`, { size: 9.5, color: [0.6, 0.1, 0.1] }); for (const w of ev.notes) doc.para(`• ${w}`, { size: 9.5 }); }
+    const was = st.view;
+    if (st.view === 'xray') setView('plan');
+    viewer.setMode('plan'); viewer.setM1Matrix(null); viewer.setContacts(null);
+    viewer.frameView('palmar'); await frame();
+    const a = viewer.snapshot(900, 800);
+    viewer.frameView('radial'); await frame();
+    const b = viewer.snapshot(900, 800);
+    doc.page();
+    doc.heading('3D plan', 13);
+    doc.images2(a, b, { captionA: 'Palmar view', captionB: 'Radial view' });
+    if (st.rom) { const rm = jpegOf(RomMap.render(st.rom, st.pose)); doc.heading('Range of motion and impingement', 13); doc.image(rm, { maxH: 260, w: 330, caption: 'Green: free; red: bone impingement; orange: implant on bone; purple: neck–cup contact. Dashed: assumed functional envelope.' }); }
+    if (st.xr && st.xr.fromCT) { img2d.draw(); doc.heading('CT-derived radiograph', 13); doc.image(img2d.snapshot(), { maxH: 300, w: 260 }); }
+    if (was !== st.view) setView(was);
+    doc.page(); doc.heading('Technique reminders', 12);
+    for (const t of sys.technique) doc.para(`• ${t}`, { size: 9.5 });
+  } else if (st.mode === 'xray') {
+    const r = xrResult(), s = st.xr.settings, sys = SYSTEMS[s.system];
+    doc.para('Source: radiograph (2D templating).', { size: 10 });
+    if (r.ok) {
+      doc.table([['System', sys.name], ['Cup', r.ids.cup], ['Stem', r.ids.stem], ['Neck', (sys.necks.find((n) => n.id === r.ids.neck) || {}).label || r.ids.neck], ['M1 resection', `${s.cutMm} mm`], ['Lengthening', sgn(r.mm.lengthening), r.mm.lengthening > (s.lengthTarget || 0) + 2 ? 'bad' : null], ['Target', sgn(s.lengthTarget || 0)], ['Ledoux ratio', r.ledoux ? `${r.ledoux.ratio.toFixed(2)} -> ${r.ledoux.ratioPost.toFixed(2)}` : '—'], ['Arch: M1 shortening', r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—']]);
+      for (const w of r.warnings) doc.para(`• ${w}`, { size: 9.5, color: [0.6, 0.1, 0.1] });
+      // crop around the landmarks only (burned-in labels usually sit in the corners)
+      const ps = Object.values(st.xr.pts); const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]);
+      const m = 60 / (st.xr.mmPerPx || 0.15) * 0.15;
+      const box = [Math.max(0, Math.min(...xs) - m), Math.max(0, Math.min(...ys) - m), Math.min(st.xr.img.w, Math.max(...xs) + m), Math.min(st.xr.img.h, Math.max(...ys) + m)];
+      doc.image(img2d.snapshot(box), { maxH: 430 });
+    }
+  }
+  doc.page(); doc.heading('Sources', 12);
+  for (const s of Object.values(SOURCES)) doc.para(`• ${s}`, { size: 9 });
+  return doc.build();
+}
+window.__cmc = { st };
+const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+function jpegOf(canvas) { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.fillStyle = '#151a21'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', 0.92); }

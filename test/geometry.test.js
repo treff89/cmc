@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { xrPlan, xrDefaults, circle3 } from '../src/cmc/xrayplan.js';
+import { dirFor, anglesOf } from '../src/cmc/kinematics.js';
+import { cavityDistance } from '../src/cmc/mesh.js';
+import { archDeficit } from '../src/cmc/length.js';
+import { TOUCH, cupProfile } from '../src/cmc/implants.js';
+
+test('anatomical angles round-trip', () => {
+  const frame = { distal: [0, 1, 0], radial: [1, 0, 0], palmar: [0, 0, 1] };
+  for (const [ra, pa] of [[0, 0], [30, 20], [-10, 45], [60, -5]]) {
+    const a = anglesOf(frame, dirFor(frame, ra, pa));
+    assert.ok(Math.abs(a.ra - ra) < 1e-9 && Math.abs(a.pa - pa) < 1e-9);
+  }
+});
+
+test('X-ray plan: lengthening follows the neck length', () => {
+  // M1 along +y (image down = distal? here head below base), trapezium surface 2 mm proximal to the base
+  const pts = { m1base: [100, 100], m1head: [100, 400], dastR: [80, 90], dastU: [120, 90] };
+  const st = { ...xrDefaults('touch'), cupDepth: 0, cutMm: 6, neckInView: 0 };
+  const L = {};
+  for (const n of ['S15', 'M15', 'L15']) L[n] = xrPlan(pts, 0.1, { ...st, neck: n }).mm.lengthening;
+  assert.ok(Math.abs(L.M15 - L.S15 - 2) < 1e-6 && Math.abs(L.L15 - L.M15 - 2) < 1e-6);
+  // base 1 mm from the surface, 6 mm resected, S neck 6 - 0.8 = 5.2 mm, head centre at the rim plane: the column moves 1 + 6 - 5.2 = 1.8 mm proximally
+  assert.ok(Math.abs(L.S15 + 1.8) < 1e-6, String(L.S15));
+});
+
+test('circle through three points', () => {
+  const c = circle3([1, 0], [0, 1], [-1, 0]);
+  assert.ok(Math.abs(c.c[0]) < 1e-12 && Math.abs(c.c[1]) < 1e-12 && Math.abs(c.r - 1) < 1e-12);
+  assert.equal(circle3([0, 0], [1, 1], [2, 2]), null);
+});
+
+test('arch deficit recovers a known M1 shift', () => {
+  const R = 30, pt = (a) => [R * Math.cos(a), R * Math.sin(a)];
+  const m2 = [], m1 = [];
+  for (let a = 3.6; a < 4.4; a += 0.05) m2.push(pt(a));
+  for (let a = 4.7; a < 5.6; a += 0.05) m1.push(pt(a));
+  // move the M1 border 3 mm along a chord direction to break the arch
+  const u = [Math.cos(5.15 + Math.PI / 2), Math.sin(5.15 + Math.PI / 2)];
+  const broken = m1.map((p) => [p[0] - 3 * u[0], p[1] - 3 * u[1]]);
+  const r = archDeficit({ m1Ulnar: broken, m2Radial: m2, m1Axis: u });
+  assert.ok(Math.abs(r.deficitMm - 3) <= 0.5, String(r.deficitMm));
+});
+
+test('cup cavity distance: inside negative, outside positive', () => {
+  const cav = { rim: [0, 0, 0], axis: [0, 0, 1], profile: cupProfile(TOUCH, TOUCH.cups[0]) };
+  assert.ok(cavityDistance(cav, [0, 0, -2]) < 0);
+  assert.ok(cavityDistance(cav, [0, 0, -7]) > 0);
+  assert.ok(cavityDistance(cav, [8, 0, -2]) > 0);
+});

@@ -189,13 +189,19 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   };
   const res = { beak, system: sys.key, sysName: sys.name, ids: { cup: cup.id, stem: stem.id, neck: neck.id }, cup: cupGeom, stem: stemGeom, neck: { base: T, dir: nv, head: H, length: Leff, offset: neck.offset, label: neck.label }, length, warnings, notes, post: { translate: shift, centre: C } };
   if (light) return res;
+  // ── length vs target (arch / iso-length) ──
+  const target = plan.lengthTarget || 0;
+  res.length.target = target;
+  if (lengtheningMm > target + PLAN_RULES.lengthenWarnMm) warnings.push(`Lengthening ${lengtheningMm.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
+  else if (lengtheningMm > PLAN_RULES.lengthenWarnMm && target <= 0.5) notes.push(`Lengthening ${lengtheningMm.toFixed(1)} mm: more than 2 mm has been associated with de Quervain tenosynovitis (Decroix); justified only if the thumb column is short (M1–M2 arch).`);
+  if (lengtheningMm < target - 2) warnings.push(`The thumb column stays ${(target - lengtheningMm).toFixed(1)} mm short of the target: risk of a loose joint / dislocation. Consider a longer neck.`);
   // ── orientation vs references ──
   const inc = incOf(ctx, a);
   res.cupInc = { ru: inc.ru, dp: inc.dp, ref: ctx.pastFound ? 'PAST' : 'DAST' };
   if (ctx.pastFound) {
     if (inc.dp > 5) warnings.push(`Cup inclined ${inc.dp.toFixed(0)}° dorsally relative to the proximal articular surface of the trapezium: dorsal inclination raises the risk of dislocation in flexion and opposition (Brauns 2019).`);
     if (Math.abs(inc.ru) > PLAN_RULES.maxRUdeg) warnings.push(`Cup inclined ${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radially' : 'ulnarly'} relative to the proximal articular surface (more than 20°: less stable, Brauns 2019).`);
-  } else notes.push('The scaphotrapezial facet was not found: cup inclinations are given relative to the distal trapezial surface.');
+  }
   if (art.dast) {
     const dc = len(perpTo(sub(rim, art.dast.c), a));
     res.cupToDastMm = dc;

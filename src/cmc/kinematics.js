@@ -313,3 +313,19 @@ export function kinContext(id, ev, sys) {
     coneDeg: sys.mobilityConeDeg ? sys.mobilityConeDeg.v : 116,
   };
 }
+
+/** Contacts (posed world points) and status at one position. */
+export function poseContacts(ctx, ob, body, ra, pa, o = {}) {
+  const O = { ...ROM_DEFAULTS, ...o };
+  const C = ctx.centre, R = poseRotation(ctx, ra, pa, O);
+  const pts = [], labels = {};
+  let minC = Infinity;
+  for (let i = 0; i < body.pts.length; i++) {
+    const p = add(C, mvec(R, sub(add(body.pts[i], ctx.shift), C)));
+    const cl = clearanceAt(ob, p);
+    if (cl < minC) minC = cl;
+    if (cl < O.contactMm) { pts.push(p); const l = labelNear(ob, p); labels[l] = (labels[l] || 0) + 1; }
+  }
+  const coneAng = angle(mvec(R, ctx.neckDir), ctx.cupAxis);
+  return { ra, pa, R, contacts: pts.length > 600 ? pts.filter((_, k) => k % Math.ceil(pts.length / 600) === 0) : pts, labels, clearance: minC, coneAng, cone: coneAng > ctx.coneDeg / 2 };
+}
