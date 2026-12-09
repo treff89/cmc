@@ -1,0 +1,283 @@
+// Implant plan: automatic sizing/positioning and evaluation of a (possibly hand-adjusted) plan.
+//
+// A plan is a small JSON object (saved/loaded by the app) holding only the surgeon's choices; everything else is
+// recomputed from the scan by evaluatePlan():
+//   { v:1, system, cup:{id, incRU, incDP, shiftR, shiftP, depth}, stem:{id}, neck:{id, rot}, m1Cut:{t}, edits:[...] }
+// Angles in degrees, distances in mm. Cup inclinations are relative to the proximal articular surface of the
+// trapezium (PAST, scaphotrapezial facet): incRU > 0 tilts the cup to face radially, incDP > 0 dorsally.
+// m1Cut.t is the resection level measured along the M1 shaft axis from the most proximal point of the M1 base.
+//
+// Post-operative M1 position: the head centre of the neck (rigid with M1) is placed at the cup's rotation centre with
+// the M1 orientation unchanged from the scan ("pose as scanned"); the translation along the M1 axis is the lengthening.
+import { SYSTEMS, cupOf, stemOf, neckOf, val, cupProfile, stemSection } from './implants.js';
+import { sampler, solidBone } from './anatomy.js';
+import { add, sub, mul, dot, cross, unit, len, perpTo, angle, rotAxis, mvec, RAD, DEG } from './vec.js';
+
+export const PLAN_RULES = {
+  neckLossMm: 0.8, // head centre sits this much short of the nominal neck length (measured on 2 post-op radiograph sets)
+  stemFillMax: 0.79, // largest stem filling at most this fraction of the canal at every level (calibrated: 2 cases, size 0 and XS)
+  cupLevelPct: 0.3, // reference rim level: this percentile of the distal articular surface heights ("flush with the worn area")
+  maxRUdeg: 20, // Brauns 2019: radial/ulnar inclination beyond 20° destabilises
+  lengthenWarnMm: 2, // lengthening beyond this (or beyond the arch deficit + this) is flagged (Decroix: de Quervain)
+  m1CutBeyondFacetMm: 2.0, // default M1 resection: this far distal to the centre of the M1 base articular surface
+};
+
+/** Precompute everything a plan evaluation needs from the scan. */
+export function planContext(seg, id, art, canal) {
+  const S = sampler(seg);
+  const f = id.frame;
+  const nRef = art.past ? unit(art.past.n) : art.dast ? unit(art.dast.n) : f.distal; // points distally, toward M1
+  const radialU = unit(perpTo(f.radial, nRef));
+  const dorsalU = unit(cross(nRef, radialU)); // completes (radial, dorsal, nRef); check against palmar below
+  const dU = dot(dorsalU, f.palmar) > 0 ? mul(dorsalU, -1) : dorsalU;
+  const solid = { trapezium: solidBone(seg, id.ids.trapezium), m1: solidBone(seg, id.ids.m1) };
+  return { seg, id, art, canal, S, solid, frame: f, nRef, radialU, dorsalU: dU, pastFound: !!art.past };
+}
+
+const axisFromInc = (ctx, incRU, incDP) => unit(add(ctx.nRef, add(mul(ctx.radialU, Math.tan(incRU * RAD)), mul(ctx.dorsalU, Math.tan(incDP * RAD)))));
+const incOf = (ctx, a) => ({
+  ru: Math.atan2(dot(a, ctx.radialU), dot(a, ctx.nRef)) * DEG,
+  dp: Math.atan2(dot(a, ctx.dorsalU), dot(a, ctx.nRef)) * DEG,
+});
+
+/** Automatic plan for a system. Defaults: TOUCH 9 mm conical cup, 15° offset neck (length chosen), stem by canal fill. */
+export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {}) {
+  const sys = SYSTEMS[systemKey];
+  const plan = { v: 1, system: systemKey, cup: { id: sys.defaults.cup, incRU: 0, incDP: 0, shiftR: 0, shiftP: 0, depth: 0 }, stem: { id: sys.stems[0].id }, neck: { id: sys.defaults.neck, rot: 0 }, m1Cut: { t: 4 }, edits: [] };
+  // cup: centred on the distal articular surface, as perpendicular to it as bone cover allows (K-wire technique),
+  // within the Brauns limits relative to the PAST (no dorsal inclination, radial/ulnar ±20°) when the PAST is credible
+  Object.assign(plan.cup, optimiseCup(ctx, sys, plan.cup.id));
+  // M1 resection: just distal to the M1 base articular surface
+  if (ctx.art.m1base) {
+    const tf = dot(sub(ctx.art.m1base.c, ctx.id.M1.base), ctx.id.M1.axis);
+    plan.m1Cut.t = round1(clamp(tf + PLAN_RULES.m1CutBeyondFacetMm, 3, 9));
+  } else plan.m1Cut.t = sys.defaults.resectionMm;
+  // stem: largest that fits
+  const fits = stemFits(ctx, sys, plan.m1Cut.t);
+  let pick = sys.stems[0];
+  for (const f of fits) if (f.fill <= PLAN_RULES.stemFillMax) pick = stemOf(sys, f.id);
+  plan.stem.id = pick.id;
+  // neck: same offset family as the default, length closest to the target lengthening
+  const def = neckOf(sys, sys.defaults.neck);
+  const fam = sys.necks.filter((n) => n.offset === def.offset);
+  const target = lengthTarget != null ? lengthTarget : 0;
+  let best = null;
+  for (const n of fam) {
+    const ev = evaluatePlan(ctx, { ...plan, neck: { id: n.id, rot: 0 } }, { light: true });
+    const err = Math.abs(ev.length.lengtheningMm - target);
+    if (!best || err < best.err - 1e-6) best = { n, err };
+  }
+  plan.neck.id = best.n.id;
+  plan.auto = { stemFits: fits, lengthTarget: target };
+  return plan;
+}
+
+/** Search cup inclination, depth and shift for bone cover, closeness to the DAST normal and the Brauns limits. */
+export function optimiseCup(ctx, sys, cupId) {
+  const cup = cupOf(sys, cupId);
+  const a0 = ctx.art.dast ? unit(ctx.art.dast.n) : ctx.nRef;
+  const inc0 = incOf(ctx, a0);
+  const brauns = ctx.pastFound && angle(a0, ctx.nRef) < 45;
+  let best = null;
+  const score = (c) => {
+    const g = cupGeometry(ctx, sys, cup, c);
+    const cv = cupCover(ctx, g);
+    const dev = angle(g.axis, a0);
+    let sc = 3 * cv.outsidePct + cv.thinPct + 0.25 * dev + 2 * Math.hypot(c.shiftR, c.shiftP) + 1.5 * c.depth;
+    if (brauns) sc += 2 * Math.max(0, c.incDP) + 2 * Math.max(0, Math.abs(c.incRU) - PLAN_RULES.maxRUdeg);
+    return { sc, cv };
+  };
+  const tryC = (c) => { const r = score(c); if (!best || r.sc < best.sc) best = { sc: r.sc, c: { ...c }, cv: r.cv }; };
+  const base = { incRU: round1(inc0.ru), incDP: round1(inc0.dp), shiftR: 0, shiftP: 0, depth: 0 };
+  for (let dr = -30; dr <= 30; dr += 6) for (let dd = -30; dd <= 30; dd += 6) tryC({ ...base, incRU: round1(inc0.ru + dr), incDP: round1(inc0.dp + dd) });
+  for (let it = 0; it < 3; it++) {
+    const c0 = { ...best.c }, st = [3, 1.5, 0.75][it], sh = [1, 0.5, 0.25][it];
+    for (const [k, d] of [['incRU', st], ['incDP', st], ['shiftR', sh], ['shiftP', sh], ['depth', sh]]) for (const sgn of [-1, 1]) {
+      const c = { ...c0, [k]: round1(c0[k] + sgn * d) };
+      if (k === 'depth' && c.depth < 0) continue;
+      tryC(c);
+    }
+  }
+  return best.c;
+}
+
+function cupGeometry(ctx, sys, cup, c) {
+  const { art, frame, id } = ctx;
+  const a = axisFromInc(ctx, c.incRU || 0, c.incDP || 0);
+  const cD = art.dast ? art.dast.c : add(id.M1.base, mul(id.M1.axis, -2));
+  let hRef = 0;
+  if (art.dast) {
+    const hs = art.dast.pts.map((p) => dot(sub(p, cD), a)).sort((x, y) => x - y);
+    hRef = hs[Math.floor(PLAN_RULES.cupLevelPct * (hs.length - 1))];
+  }
+  const sr = unit(perpTo(frame.radial, a)), sp = unit(cross(a, sr));
+  const spP = dot(sp, frame.palmar) < 0 ? mul(sp, -1) : sp;
+  const rim = add(add(cD, mul(a, hRef - (c.depth || 0))), add(mul(sr, c.shiftR || 0), mul(spP, c.shiftP || 0)));
+  const C = sub(rim, mul(a, val(sys.innerCentreDepth) || 0));
+  return { centre: C, rim, axis: a, d: val(cup.d), h: val(cup.h), shape: cup.shape, profile: cupProfile(sys, cup), radialU: sr, palmarU: spP };
+}
+
+/** Fill ratio of every stem size at resection level tCut (max over levels of stem/canal width and depth). */
+export function stemFits(ctx, sys, tCut) {
+  const secs = ctx.canal.sections.filter((s) => s.ok);
+  const at = (t) => {
+    let a = null, b = null;
+    for (const s of secs) { if (s.t <= t) a = s; if (s.t >= t && !b) b = s; }
+    return a && b ? (Math.abs(t - a.t) < Math.abs(t - b.t) ? a : b) : a || b;
+  };
+  const out = [];
+  for (const st of sys.stems) {
+    const L = val(st.length);
+    let fill = 0, where = null, beyond = false;
+    for (let s = 1; s <= L - 1; s += 1) {
+      const sec = at(tCut + s);
+      if (!sec || sec.t < tCut + s - 1.5) { beyond = true; break; }
+      const ss = stemSection(st, s);
+      const cw = sec.canal ? sec.canal.w : Math.max(2, sec.outer.w - 3), cd = sec.canal ? sec.canal.d : Math.max(2, sec.outer.d - 3);
+      const f = Math.max(ss.w / cw, ss.d / cd);
+      if (f > fill) { fill = f; where = s; }
+    }
+    out.push({ id: st.id, fill: +fill.toFixed(3), atMm: where, beyond });
+  }
+  return out;
+}
+
+/** Geometry, measurements and warnings for a plan. */
+export function evaluatePlan(ctx, plan, { light = false } = {}) {
+  const sys = SYSTEMS[plan.system] || SYSTEMS.touch;
+  const cup = cupOf(sys, plan.cup.id), stem = stemOf(sys, plan.stem.id), neck = neckOf(sys, plan.neck.id);
+  const { id, art, frame } = ctx;
+  const M1 = id.M1, ax = M1.axis;
+  const warnings = [], notes = [];
+  // ── cup ──
+  const cupGeom = cupGeometry(ctx, sys, cup, plan.cup);
+  const a = cupGeom.axis, rim = cupGeom.rim, C = cupGeom.centre;
+  // ── stem ──
+  const tCut = plan.m1Cut.t;
+  const secs = ctx.canal.sections.filter((s) => s.ok);
+  const near = (t) => secs.reduce((b, s) => (!b || Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), null);
+  const sc = near(tCut + 6) || near(tCut);
+  const T = sc ? sub(sc.centre, mul(ax, sc.t - tCut)) : add(M1.base, mul(ax, tCut)); // canal centre at the cut, along the shaft axis
+  const wDir = ctx.canal.wDir, dDir = ctx.canal.dDir;
+  const stemGeom = { top: T, axis: ax, wDir, dDir, length: val(stem.length), id: stem.id };
+  // oblique volar-beak cut (technique step 2): from `beak.offset` mm palmar of the stem axis on the cut face, rising
+  // distally at `beak.angle` degrees from the cut face; removes the palmar-proximal corner of the M1 base
+  const bk = { offset: 3.5, angle: 45, on: true, ...(plan.beak || {}) };
+  let beak = null;
+  if (bk.on) {
+    const a = bk.angle * RAD;
+    const n = unit(add(mul(dDir, Math.sin(a)), mul(ax, -Math.cos(a))));
+    beak = { p: add(T, mul(dDir, bk.offset)), n, offset: bk.offset, angle: bk.angle };
+  }
+  // ── neck & head ──
+  const off = (neck.offset || 0) * RAD;
+  const u = mvec(rotAxis(ax, (plan.neck.rot || 0) * RAD), dDir); // offset direction: M1 palmar, rotated by `rot`
+  const z = mul(ax, -1);
+  const nv = unit(add(mul(z, Math.cos(off)), mul(u, Math.sin(off))));
+  const Leff = val(neck.length) - PLAN_RULES.neckLossMm;
+  const H = add(T, mul(nv, Leff)); // head centre, pre-op M1 coordinates
+  // ── post-op M1 pose: translate H -> C ──
+  const shift = sub(C, H);
+  // ax points base -> head (distal): a shift along +ax moves the M1 away from the trapezium = lengthening
+  const lengtheningMm = dot(shift, ax);
+  const lateral = perpTo(shift, ax);
+  const length = {
+    lengtheningMm,
+    lateralMm: len(lateral),
+    lateralDir: { radial: dot(lateral, frame.radial), palmar: dot(lateral, frame.palmar) },
+    shift,
+  };
+  const res = { beak, system: sys.key, sysName: sys.name, ids: { cup: cup.id, stem: stem.id, neck: neck.id }, cup: cupGeom, stem: stemGeom, neck: { base: T, dir: nv, head: H, length: Leff, offset: neck.offset, label: neck.label }, length, warnings, notes, post: { translate: shift, centre: C } };
+  if (light) return res;
+  // ── orientation vs references ──
+  const inc = incOf(ctx, a);
+  res.cupInc = { ru: inc.ru, dp: inc.dp, ref: ctx.pastFound ? 'PAST' : 'DAST' };
+  if (ctx.pastFound) {
+    if (inc.dp > 5) warnings.push(`Cup inclined ${inc.dp.toFixed(0)}° dorsally relative to the proximal articular surface of the trapezium: dorsal inclination raises the risk of dislocation in flexion and opposition (Brauns 2019).`);
+    if (Math.abs(inc.ru) > PLAN_RULES.maxRUdeg) warnings.push(`Cup inclined ${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radially' : 'ulnarly'} relative to the proximal articular surface (more than 20°: less stable, Brauns 2019).`);
+  } else notes.push('The scaphotrapezial facet was not found: cup inclinations are given relative to the distal trapezial surface.');
+  if (art.dast) {
+    const dc = len(perpTo(sub(rim, art.dast.c), a));
+    res.cupToDastMm = dc;
+    if (dc > 3) warnings.push(`Cup centre ${dc.toFixed(1)} mm from the centre of the distal trapezial surface (series mean 2.2 mm).`);
+  }
+  // ── bone cover around the cup ──
+  res.cupCover = cupCover(ctx, cupGeom);
+  const thin = res.cupCover.thin;
+  if (res.cupCover.outsidePct > 5) warnings.push(`${res.cupCover.outsidePct.toFixed(0)}% of the cup surface lies outside the trapezium${thin.length ? ` (${thin.join(', ')})` : ''}: risk of perforation or a loose cup. Move, shrink or tilt the cup.`);
+  else if (res.cupCover.thinPct > 15) warnings.push(`Bone wall under 1 mm around ${res.cupCover.thinPct.toFixed(0)}% of the cup${thin.length ? ` (${thin.join(', ')})` : ''}.`);
+  // residual trapezium height under the cup (pole to the scaphotrapezial facet)
+  if (art.past) {
+    const pole = sub(rim, mul(a, val(cup.h)));
+    res.poleToSttMm = dot(sub(pole, art.past.c), ctx.nRef);
+    if (res.poleToSttMm < 2) warnings.push(`Only ${Math.max(0, res.poleToSttMm).toFixed(1)} mm of trapezium between the cup pole and the scaphotrapezial joint.`);
+  }
+  if (art.trastAngle >= 35) notes.push(`TRAST angle ${art.trastAngle.toFixed(0)}° (≥35°): higher risk of perforating the trapezium toward the trapezoid (Van Royen 2024).`);
+  if (art.m2facetMm != null && art.m2facetMm < 5) notes.push(`Small M2 facet on the trapezium (${art.m2facetMm.toFixed(1)} mm < 5 mm): higher perforation risk (Van Royen 2024).`);
+  // ── stem fit ──
+  const fits = stemFits(ctx, sys, tCut);
+  res.stemFits = fits;
+  const mine = fits.find((f) => f.id === stem.id);
+  res.stemFill = mine;
+  if (mine && mine.beyond) warnings.push(`Stem ${stem.id} is longer than the measured canal at this resection level.`);
+  if (mine && mine.fill > 1.08) warnings.push(`Stem ${stem.id} is larger than the canal (fills ${(100 * mine.fill).toFixed(0)}% at ${mine.atMm} mm below the cut): cortical contact or fracture risk; a smaller size is advised.`);
+  else if (mine && mine.fill < 0.6) notes.push(`Stem ${stem.id} fills only ${(100 * mine.fill).toFixed(0)}% of the canal: check rotational stability; a larger size may fit.`);
+  res.stemCover = stemCover(ctx, stemGeom, stem);
+  if (res.stemCover.outsidePct > 3) warnings.push(`${res.stemCover.outsidePct.toFixed(0)}% of the stem surface lies outside the metacarpal: cortical breach.`);
+  // ── neck/cup alignment at the scan pose ──
+  res.neckCupAngle = angle(mul(nv, 1), a);
+  res.resection = { tCut, m1RemainingMm: M1.length - tCut };
+  return res;
+}
+
+function cupCover(ctx, g) {
+  const T = ctx.solid.trapezium;
+  const a = g.axis, u = g.radialU, v = g.palmarU;
+  let n = 0, out = 0, thin = 0;
+  const dirs = { radial: 0, ulnar: 0, palmar: 0, dorsal: 0, proximal: 0 };
+  for (let i = 1; i < g.profile.length; i++) {
+    const [r, zz] = g.profile[i], [r0, z0] = g.profile[i - 1];
+    const tz = [r - r0, zz - z0];
+    for (let k = 0; k < 24; k++) {
+      const ph = (k / 24) * 2 * Math.PI, c = Math.cos(ph), s = Math.sin(ph);
+      const radial = add(mul(u, c), mul(v, s));
+      const p = add(g.rim, add(mul(radial, r), mul(a, zz)));
+      // outward normal of the profile (rotate tangent by -90° in the r-z plane)
+      const nr = -tz[1], nz = tz[0];
+      const nn = unit(add(mul(radial, nr), mul(a, nz)));
+      const outward = dot(nn, sub(p, g.rim)) < 0 && r < 0.2 ? mul(a, -1) : nn;
+      n++;
+      const inside = T.inside(p);
+      if (!inside) { out++; tally(); continue; }
+      if (!T.inside(add(p, mul(outward, 1.0)))) { thin++; tally(); }
+      function tally() {
+        if (r < 0.5 * g.d / 2) dirs.proximal++;
+        else if (Math.abs(c) > Math.abs(s)) dirs[c > 0 ? 'radial' : 'ulnar']++;
+        else dirs[s > 0 ? 'palmar' : 'dorsal']++;
+      }
+    }
+  }
+  const tot = out + thin;
+  const where = Object.entries(dirs).filter(([, k]) => tot && k / tot > 0.25).map(([d]) => d);
+  return { outsidePct: (100 * out) / n, thinPct: (100 * thin) / n, thin: where, samples: n };
+}
+
+function stemCover(ctx, g, stem) {
+  const M = ctx.solid.m1;
+  let n = 0, out = 0;
+  const L = val(stem.length);
+  for (let s = 1; s < L; s += 1) {
+    const sec = stemSection(stem, s);
+    const c = add(g.top, mul(g.axis, s));
+    for (let k = 0; k < 16; k++) {
+      const ph = (k / 16) * 2 * Math.PI;
+      const p = add(c, add(mul(g.wDir, (Math.cos(ph) * sec.w) / 2), mul(g.dDir, (Math.sin(ph) * sec.d) / 2)));
+      n++;
+      if (!M.inside(p)) out++;
+    }
+  }
+  return { outsidePct: (100 * out) / n };
+}
+
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const round1 = (x) => Math.round(x * 10) / 10;

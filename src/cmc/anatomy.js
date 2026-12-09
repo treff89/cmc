@@ -10,7 +10,7 @@
 //     the trapezium on its proximal side.
 // Frames: distal = M2 axis (base -> head), palmar = side of the M2/M3 plane on which the thumb lies, radial = toward
 // M1. Articular surfaces are the voxels of one bone within `gapMm` of its partner, fitted with a plane.
-import { indexToWorld } from '../core/affine.js';
+import { indexToWorld, worldToIndex } from '../core/affine.js';
 import { add, sub, mul, dot, cross, unit, len, dist, pca3, fitPlane, angle, perpTo, DEG } from './vec.js';
 
 const LONG_RATIO = 1.75;
@@ -183,12 +183,41 @@ export function identifyBones(seg, opts = {}) {
   tps.sort((a, b) => b.n - a.n);
   const trap = tps[0] ? tps[0].o : null;
   if (!trap) return { ok: false, warnings: [...warnings, 'No trapezium found at the base of the thumb metacarpal.'], contacts, ids: { m1: m1.b.label } };
-  if (trap.volumeMm3 > 4500) warnings.push(`The bone taken as the trapezium is large (${(trap.volumeMm3 / 1000).toFixed(1)} cm³); it may be merged with a neighbouring carpal. Check the 3D view.`);
+  // over-split trapezium: another compact piece also seated on the M1 base, in broad contact with the first
+  const merged = [];
+  if (opts.mergeTrapezium !== false) {
+    for (const p of tps.slice(1)) {
+      if (p.n < 0.3 * tps[0].n || !p.o.compact) continue;
+      const lo = Math.min(p.other, trap.label), hi = Math.max(p.other, trap.label);
+      const mutual = contacts.find((c) => c.a === lo && c.b === hi);
+      if (!mutual || mutual.n < 1.5 * p.n) continue;
+      if (trap.volumeMm3 + p.o.volumeMm3 + merged.reduce((s, q) => s + q.volumeMm3, 0) > 5200) continue;
+      merged.push(p.o);
+    }
+    if (merged.length) {
+      for (let v = 0; v < labels.length; v++) for (const q of merged) if (labels[v] === q.label) labels[v] = trap.label;
+      for (const q of merged) { trap.volumeMm3 += q.volumeMm3; q.mergedInto = trap.label; }
+      warnings.push(`The trapezium was found in ${merged.length + 1} pieces and joined; check it in the 3D view.`);
+      // contacts changed: recompute
+      contacts.length = 0;
+      contacts.push(...boneContacts(labels, grid.dims, Math.max(2, Math.round(1.2 / grid.voxel))));
+    }
+  }
+  if (opts.extraTrapezium) for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label;
   const trapPts = labelPoints(labels, grid, trap.label);
   const trapC = pca3(trapPts).c;
   // M2: other metacarpal with base nearest the trapezium
+  // M2: the metacarpal articulating with the trapezium (its base facet), else the base nearest the trapezium
   let m2 = null, m2d = Infinity;
-  for (const c of cands) if (c !== m1) { const d = dist(c.base0, trapC); if (d < m2d) { m2d = d; m2 = c; } }
+  {
+    const tp = partners(trap.label);
+    let bestN = 0;
+    for (const c of cands) if (c !== m1) {
+      const k = tp.find((p) => p.other === c.b.label);
+      if (k && k.n > bestN && dist(k.at, c.base0) < 0.35 * c.b.extents[0]) { bestN = k.n; m2 = c; m2d = dist(c.base0, trapC); }
+    }
+    if (!m2) for (const c of cands) if (c !== m1) { const d = dist(c.base0, trapC); if (d < m2d) { m2d = d; m2 = c; } }
+  }
   let M2 = null;
   if (m2 && m2d < 30) M2 = longBone(labelPoints(labels, grid, m2.b.label, 1), m2.base0);
   else { m2 = null; warnings.push('Second metacarpal not identified: arch and M1/M2 measurements unavailable.'); }
@@ -196,7 +225,7 @@ export function identifyBones(seg, opts = {}) {
   let m3 = null;
   if (m2) { let d3 = Infinity; for (const c of cands) if (c !== m1 && c !== m2) { const d = dist(c.base0, m2.base0); if (d < d3 && d < 25) { d3 = d; m3 = c; } } }
   // trapezoid & scaphoid
-  const trapPartners = partners(trap.label).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && p.other !== m1.b.label);
+  const trapPartners = partners(trap.label).filter((p) => !merged.some((q) => q.label === p.other)).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && p.other !== m1.b.label);
   let trapezoid = null, scaphoid = null;
   if (m2) {
     const m2p = new Set(partners(m2.b.label).map((p) => p.other));
@@ -286,3 +315,187 @@ export function articularAnatomy(seg, id) {
 }
 
 export { DEG };
+
+/** Trilinear HU and nearest label at a world point. */
+export function sampler(seg) {
+  const { grid, labels } = seg;
+  const hu = grid.hu, [nx, ny, nz] = grid.dims, plane = nx * ny;
+  return {
+    hu(p) {
+      const [fi, fj, fk] = worldToIndex(grid, p);
+      const i = Math.floor(fi), j = Math.floor(fj), k = Math.floor(fk);
+      if (i < 0 || j < 0 || k < 0 || i >= nx - 1 || j >= ny - 1 || k >= nz - 1) return -1000;
+      const a = fi - i, b = fj - j, c = fk - k, v = i + nx * j + plane * k;
+      const l00 = hu[v] * (1 - a) + hu[v + 1] * a, l10 = hu[v + nx] * (1 - a) + hu[v + nx + 1] * a;
+      const l01 = hu[v + plane] * (1 - a) + hu[v + plane + 1] * a, l11 = hu[v + plane + nx] * (1 - a) + hu[v + plane + nx + 1] * a;
+      return (l00 * (1 - b) + l10 * b) * (1 - c) + (l01 * (1 - b) + l11 * b) * c;
+    },
+    label(p) {
+      const [fi, fj, fk] = worldToIndex(grid, p);
+      const i = Math.round(fi), j = Math.round(fj), k = Math.round(fk);
+      if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) return 0;
+      return labels[i + nx * j + plane * k];
+    },
+  };
+}
+
+/**
+ * M1 cross-sections perpendicular to the shaft axis, from the base (t = 0) distally every `step` mm.
+ * For each: outer bone widths and endosteal (canal) widths along the bone's own radio-ulnar (`wDir`, wide) and
+ * dorso-palmar (`dDir`, palmar positive) axes, and the canal centre. The canal is the low-density core of the section:
+ * bone pixels below `cortHU` connected to the centre.
+ */
+export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } = {}) {
+  const S = sampler(seg), m1 = id.ids.m1, ax = id.M1.axis;
+  // bone frame from the mid-shaft section: wide axis = radio-ulnar
+  const L = id.M1.length;
+  const mid = [];
+  for (let t = 0.35 * L; t <= 0.65 * L; t += 1.5) {
+    const c = add(id.M1.base, mul(ax, t));
+    const u0 = unit(anyPerpTo(ax)), v0 = cross(ax, u0);
+    for (let a = -R; a <= R; a += 0.5) for (let b = -R; b <= R; b += 0.5) {
+      const p = add(c, add(mul(u0, a), mul(v0, b)));
+      if (S.label(p) === m1) mid.push(perpTo(sub(p, c), ax));
+    }
+  }
+  const pc = pca3(mid.length > 10 ? mid : [[1, 0, 0], [-1, 0, 0], [0, 1, 0]]);
+  let wDir = unit(perpTo(pc.vecs[0], ax));
+  let dDir = unit(cross(ax, wDir));
+  // palmar side of the thumb metacarpal faces the second metacarpal / palm
+  const toPalm = id.M2 ? sub(id.M2.centre, id.M1.centre) : id.frame.palmar;
+  if (dot(dDir, toPalm) < 0) dDir = mul(dDir, -1);
+  if (dot(cross(dDir, ax), wDir) < 0) wDir = mul(wDir, -1); // right-handed (w, d, axis)
+  // cortical threshold from the shaft: HU of the densest 30% of the bone pixels at mid-shaft
+  const hs = [];
+  for (let t = 0.4 * L; t <= 0.6 * L; t += 2) {
+    const c = add(id.M1.base, mul(ax, t));
+    for (let a = -R; a <= R; a += 0.5) for (let b = -R; b <= R; b += 0.5) {
+      const p = add(c, add(mul(wDir, a), mul(dDir, b)));
+      if (S.label(p) === m1) hs.push(S.hu(p));
+    }
+  }
+  hs.sort((x, y) => x - y);
+  const cortPeak = hs.length ? hs[Math.floor(0.85 * hs.length)] : 1200;
+  const cancel = hs.length ? hs[Math.floor(0.15 * hs.length)] : 300;
+  const cortHU = cancel + 0.5 * (cortPeak - cancel);
+  const n = Math.round((2 * R) / res) + 1, out = [];
+  let cen = [0, 0];
+  for (let t = 0; t <= Math.min(to, L - 3); t += step) {
+    const c = add(add(id.M1.base, mul(ax, t)), add(mul(wDir, cen[0]), mul(dDir, cen[1])));
+    const bone = new Uint8Array(n * n), soft = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const p = add(c, add(mul(wDir, -R + i * res), mul(dDir, -R + j * res)));
+      if (S.label(p) !== m1) continue;
+      bone[i + n * j] = 1;
+      if (S.hu(p) < cortHU) soft[i + n * j] = 1;
+    }
+    // outer: component of bone at the centre; canal: soft region connected to the centre-most soft pixel
+    const comp = (mask) => {
+      const h = n >> 1;
+      let seed = -1, bd = Infinity;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (mask[i + n * j]) { const d = (i - h) ** 2 + (j - h) ** 2; if (d < bd) { bd = d; seed = i + n * j; } }
+      const m = new Uint8Array(n * n);
+      if (seed < 0 || bd > (4 / res) ** 2) return null;
+      const st = [seed]; m[seed] = 1;
+      while (st.length) {
+        const q = st.pop(), qi = q % n, qj = (q / n) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const a = qi + di, b = qj + dj;
+          if (a < 0 || b < 0 || a >= n || b >= n) continue;
+          const r = a + n * b;
+          if (mask[r] && !m[r]) { m[r] = 1; st.push(r); }
+        }
+      }
+      return m;
+    };
+    const ob = comp(bone);
+    if (!ob) { out.push({ t, ok: false }); continue; }
+    const cn = comp(soft);
+    const meas = (m) => {
+      let sx = 0, sy = 0, k = 0, i0 = n, i1 = -1, j0 = n, j1 = -1;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (m[i + n * j]) { sx += i; sy += j; k++; }
+      if (!k) return null;
+      const ci = Math.round(sx / k), cj = Math.round(sy / k);
+      for (let i = 0; i < n; i++) if (m[i + n * cj]) { i0 = Math.min(i0, i); i1 = Math.max(i1, i); }
+      for (let j = 0; j < n; j++) if (m[ci + n * j]) { j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+      return { w: (i1 - i0 + 1) * res, d: (j1 - j0 + 1) * res, area: k * res * res, c: [-R + (sx / k) * res, -R + (sy / k) * res] };
+    };
+    const o = meas(ob), cm = cn ? meas(cn) : null;
+    // the canal cannot leak outside the outer bone: a soft region larger than 90% of the section is a cortex gap
+    const canal = cm && cm.area < 0.9 * o.area ? cm : null;
+    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))) });
+    cen = [cen[0] + o.c[0], cen[1] + o.c[1]];
+  }
+  return { wDir, dDir, cortHU, cortPeak, cancel, sections: out };
+}
+
+function anyPerpTo(n) { return Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cross(n, [0, 1, 0]); }
+
+/**
+ * Solid crop of one bone: the label closed by `closeVox` voxels (cube) and with every cavity not reachable from the crop
+ * border filled. Osteopenic cancellous bone falls below the bone threshold and leaves holes in the label; implants
+ * are judged against the solid bone.
+ */
+export function solidBone(seg, label, { marginVox = 6, closeVox = 3 } = {}) {
+  const { labels, grid } = seg;
+  const [nx, ny, nz] = grid.dims, plane = nx * ny;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
+  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) if (labels[v] === label) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - marginVox); y0 = Math.max(0, y0 - marginVox); z0 = Math.max(0, z0 - marginVox);
+  x1 = Math.min(nx - 1, x1 + marginVox); y1 = Math.min(ny - 1, y1 + marginVox); z1 = Math.min(nz - 1, z1 + marginVox);
+  const cx = x1 - x0 + 1, cy = y1 - y0 + 1, cz = z1 - z0 + 1, cp = cx * cy, n = cp * cz;
+  let m = new Uint8Array(n);
+  for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) m[x + cx * y + cp * z] = labels[x + x0 + nx * (y + y0) + plane * (z + z0)] === label ? 1 : 0;
+  // separable cube dilation / erosion
+  const pass = (src, axis, r, dil) => {
+    const out = new Uint8Array(n), st = axis === 0 ? 1 : axis === 1 ? cx : cp, L = [cx, cy, cz][axis];
+    for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) {
+      const v = x + cx * y + cp * z, c = [x, y, z][axis];
+      let res = dil ? 0 : 1;
+      for (let d = -r; d <= r; d++) {
+        const q = c + d;
+        const s = q < 0 || q >= L ? 0 : src[v + d * st];
+        if (dil ? s : !s) { res = dil ? 1 : 0; break; }
+      }
+      out[v] = res;
+    }
+    return out;
+  };
+  const orig = m;
+  if (closeVox > 0) {
+    for (let a = 0; a < 3; a++) m = pass(m, a, closeVox, true);
+    for (let a = 0; a < 3; a++) m = pass(m, a, closeVox, false);
+    // closing must not bridge into a neighbouring bone
+    for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) {
+      const v = x + cx * y + cp * z;
+      if (m[v] && !orig[v]) { const l = labels[x + x0 + nx * (y + y0) + plane * (z + z0)]; if (l > 0 && l !== label) m[v] = 0; }
+    }
+  }
+  // fill cavities: background reachable from the crop border stays background
+  const reach = new Uint8Array(n), st = [];
+  for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) {
+    if (x && y && z && x < cx - 1 && y < cy - 1 && z < cz - 1) continue;
+    const v = x + cx * y + cp * z;
+    if (!m[v] && !reach[v]) { reach[v] = 1; st.push(v); }
+  }
+  while (st.length) {
+    const v = st.pop(), x = v % cx, y = ((v / cx) | 0) % cy, z = (v / cp) | 0;
+    if (x > 0 && !m[v - 1] && !reach[v - 1]) { reach[v - 1] = 1; st.push(v - 1); }
+    if (x < cx - 1 && !m[v + 1] && !reach[v + 1]) { reach[v + 1] = 1; st.push(v + 1); }
+    if (y > 0 && !m[v - cx] && !reach[v - cx]) { reach[v - cx] = 1; st.push(v - cx); }
+    if (y < cy - 1 && !m[v + cx] && !reach[v + cx]) { reach[v + cx] = 1; st.push(v + cx); }
+    if (z > 0 && !m[v - cp] && !reach[v - cp]) { reach[v - cp] = 1; st.push(v - cp); }
+    if (z < cz - 1 && !m[v + cp] && !reach[v + cp]) { reach[v + cp] = 1; st.push(v + cp); }
+  }
+  for (let v = 0; v < n; v++) if (!reach[v]) m[v] = 1;
+  const inside = (p) => {
+    const [fi, fj, fk] = worldToIndex(grid, p);
+    const i = Math.round(fi) - x0, j = Math.round(fj) - y0, k = Math.round(fk) - z0;
+    if (i < 0 || j < 0 || k < 0 || i >= cx || j >= cy || k >= cz) return false;
+    return m[i + cx * j + cp * k] === 1;
+  };
+  return { label, o: [x0, y0, z0], dims: [cx, cy, cz], mask: m, inside };
+}

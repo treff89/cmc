@@ -92,7 +92,9 @@ export async function segmentHand(volume, opts = {}, onProgress = () => {}) {
     const nearM = near || new Uint8Array(N);
     sp = separateBones(labels, nearM, dims, work.voxel, opts.bones || {});
     lab = sp.labels; delete sp.labels;
-    sp.refined = refineLarge(lab, sp, nearM, work, o);
+    sp.refined = 0;
+    const tried = new Set();
+    for (let round = 0; round < 3; round++) { const k = refineLarge(lab, sp, nearM, work, o, tried); sp.refined += k; if (!k) break; }
   }
   onProgress(0.7, 'Measuring bones');
   await tick();
@@ -104,17 +106,29 @@ export async function segmentHand(volume, opts = {}, onProgress = () => {}) {
  * Pieces that are too big for one hand bone and are not a forearm bone get a second, stricter separation of their own
  * (lower persistence, any valley evidence keeps pieces apart). The split is kept only if it yields sizeable pieces.
  */
-function refineLarge(lab, sp, near, work, o) {
+function refineLarge(lab, sp, near, work, o, tried = new Set()) {
   const N = lab.length, voxVol = work.voxel ** 3;
   let refined = 0;
   const stats = boneStats(lab, sp.count, work, work.hu, 0);
   for (const b of stats) {
-    if (b.volumeMm3 < (o.refineMm3 || 6000)) continue;
+    // too big for one carpal or metacarpal, or an elongated piece too wide for one ray (two metacarpals fused at the base)
+    const fusedRays = b.volumeMm3 >= 3500 && b.extents[0] > 40 && b.extents[1] > 24;
+    if (o.debugRefine && b.volumeMm3 > 3000) (sp.refineCand = sp.refineCand || []).push([b.label, Math.round(b.volumeMm3), b.extents.map(Math.round), fusedRays, b.touchesEdge]);
+    if (b.volumeMm3 < (o.refineMm3 || 6000) && !fusedRays) continue;
     const forearm = b.extents[0] > 60 && b.extents[1] > 18 && b.touchesEdge && b.extents[0] > 2.2 * b.extents[1];
     if (forearm) continue;
+    const sig = `${b.label}:${Math.round(b.volumeMm3)}`;
+    if (tried.has(sig)) continue;
+    tried.add(sig);
     const mask = new Uint8Array(N);
     for (let i = 0; i < N; i++) if (lab[i] === b.label) mask[i] = 1;
-    const r = separateBones(mask, near, work.dims, work.voxel, { persistMm: 0.8, nearShare: 0.12, tubeNearShare: 0.6, minBoneMm3: 300 });
+    const r = separateBones(mask, near, work.dims, work.voxel, { persistMm: 0.8, nearShare: 0.12, tubeNearShare: 0.6, minBoneMm3: 300, debugContacts: !!o.debugRefine, ...(o.refine || {}) });
+    if (o.debugRefine) (sp.refineDebug = sp.refineDebug || []).push(r.contacts);
+    if (r.count < 2 && fusedRays) {
+      const kl = splitTwoRods(mask, work);
+      if (kl) { let next = sp.count; for (let i = 0; i < N; i++) if (kl[i] === 2) lab[i] = next + 1; sp.count = next + 1; refined++; sp.rodSplits = (sp.rodSplits || 0) + 1; }
+      continue;
+    }
     if (r.count < 2) continue;
     let next = sp.count;
     for (let i = 0; i < N; i++) if (mask[i] && r.labels[i] > 1) lab[i] = next + r.labels[i] - 1;
@@ -122,6 +136,71 @@ function refineLarge(lab, sp, near, work, o) {
     refined++;
   }
   return refined;
+}
+
+/**
+ * Two metacarpals fused at the base (a V or Y): cluster the voxels around two lines (k-lines). Accepted only if both
+ * parts are rods (length >= 2.5 x width, >= 25 mm) diverging by >= 6°. Returns labels 1/2 per voxel, or null.
+ */
+export function splitTwoRods(mask, work, dbg = null) {
+  const [nx, ny, nz] = work.dims, v = work.voxel, idx = [];
+  for (let i = 0; i < mask.length; i++) if (mask[i]) idx.push(i);
+  const P = new Float64Array(idx.length * 3);
+  idx.forEach((i, k) => { P[3 * k] = (i % nx) * v; P[3 * k + 1] = (((i / nx) | 0) % ny) * v; P[3 * k + 2] = ((i / (nx * ny)) | 0) * v; });
+  const n = idx.length;
+  const fit = (sel) => {
+    let c = [0, 0, 0], m = 0;
+    for (let k = 0; k < n; k++) if (sel[k]) { c[0] += P[3 * k]; c[1] += P[3 * k + 1]; c[2] += P[3 * k + 2]; m++; }
+    if (m < 50) return null;
+    c = c.map((x) => x / m);
+    const C = [0, 0, 0, 0, 0, 0];
+    for (let k = 0; k < n; k++) if (sel[k]) { const a = P[3 * k] - c[0], b = P[3 * k + 1] - c[1], d = P[3 * k + 2] - c[2]; C[0] += a * a; C[1] += b * b; C[2] += d * d; C[3] += a * b; C[4] += a * d; C[5] += b * d; }
+    let u = [1, 1, 1];
+    for (let it = 0; it < 50; it++) { const w = [C[0] * u[0] + C[3] * u[1] + C[4] * u[2], C[3] * u[0] + C[1] * u[1] + C[5] * u[2], C[4] * u[0] + C[5] * u[1] + C[2] * u[2]]; const l = Math.hypot(...w) || 1; u = w.map((x) => x / l); }
+    const l0 = (u[0] * (C[0] * u[0] + C[3] * u[1] + C[4] * u[2]) + u[1] * (C[3] * u[0] + C[1] * u[1] + C[5] * u[2]) + u[2] * (C[4] * u[0] + C[5] * u[1] + C[2] * u[2])) / m;
+    const tr = (C[0] + C[1] + C[2]) / m;
+    return { c, u, m, L: Math.sqrt(12 * l0), D: 4 * Math.sqrt(Math.max(1e-6, (tr - l0) / 2)) };
+  };
+  const d2 = (k, f) => { const a = P[3 * k] - f.c[0], b = P[3 * k + 1] - f.c[1], d = P[3 * k + 2] - f.c[2]; const t = a * f.u[0] + b * f.u[1] + d * f.u[2]; return a * a + b * b + d * d - t * t; };
+  // initialise: split along the second principal axis of the whole piece
+  const all = fit(new Uint8Array(n).fill(1));
+  const sel = new Uint8Array(n);
+  {
+    let w = [0, 0, 1]; if (Math.abs(all.u[2]) > 0.9) w = [1, 0, 0];
+    const t = w[0] * all.u[0] + w[1] * all.u[1] + w[2] * all.u[2]; w = w.map((x, i) => x - t * all.u[i]);
+    // pick the cross direction of largest spread
+    let best = null;
+    for (let a = 0; a < 6; a++) {
+      const ang = (a / 6) * Math.PI, e = [Math.cos(ang) * w[0], Math.cos(ang) * w[1], Math.cos(ang) * w[2]];
+      const x = [all.u[1] * w[2] - all.u[2] * w[1], all.u[2] * w[0] - all.u[0] * w[2], all.u[0] * w[1] - all.u[1] * w[0]];
+      const dir = e.map((q, i) => q + Math.sin(ang) * x[i]);
+      let s2 = 0; for (let k = 0; k < n; k++) { const p = (P[3 * k] - all.c[0]) * dir[0] + (P[3 * k + 1] - all.c[1]) * dir[1] + (P[3 * k + 2] - all.c[2]) * dir[2]; s2 += p * p; }
+      if (!best || s2 > best.s2) best = { s2, dir };
+    }
+    for (let k = 0; k < n; k++) sel[k] = (P[3 * k] - all.c[0]) * best.dir[0] + (P[3 * k + 1] - all.c[1]) * best.dir[1] + (P[3 * k + 2] - all.c[2]) * best.dir[2] > 0 ? 1 : 0;
+  }
+  let A = null, B = null;
+  for (let it = 0; it < 15; it++) {
+    A = fit(sel); B = fit(sel.map((x) => 1 - x));
+    if (!A || !B) return null;
+    let ch = 0;
+    for (let k = 0; k < n; k++) { const s1 = d2(k, A) < d2(k, B) ? 1 : 0; if (s1 !== sel[k]) { sel[k] = s1; ch++; } }
+    if (ch < n * 0.001) break;
+  }
+  A = fit(sel); B = fit(sel.map((x) => 1 - x));
+  if (!A || !B) return null;
+  const ang = Math.acos(Math.min(1, Math.abs(A.u[0] * B.u[0] + A.u[1] * B.u[1] + A.u[2] * B.u[2]))) * 180 / Math.PI;
+  const rod = (f) => f.L >= 25 && f.L >= 2.5 * f.D;
+  if (dbg) Object.assign(dbg, { A: { L: A.L, D: A.D, m: A.m }, B: { L: B.L, D: B.D, m: B.m }, ang });
+  // two rods side by side: their centres lie apart across the shafts (metacarpal shafts are nearly parallel)
+  const dc = [B.c[0] - A.c[0], B.c[1] - A.c[1], B.c[2] - A.c[2]], ua = A.u;
+  const along = dc[0] * ua[0] + dc[1] * ua[1] + dc[2] * ua[2];
+  const across = Math.sqrt(Math.max(0, dc[0] ** 2 + dc[1] ** 2 + dc[2] ** 2 - along * along));
+  if (dbg) dbg.across = across;
+  if (!rod(A) || !rod(B) || (ang < 6 && across < 0.7 * (A.D + B.D) / 2)) return null;
+  const out = new Uint8Array(mask.length);
+  idx.forEach((i, k) => { out[i] = sel[k] ? 1 : 2; });
+  return out;
 }
 
 export function boneStats(labels, count, grid, S, minVox = 0) {
