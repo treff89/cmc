@@ -250,12 +250,12 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   if (lengtheningMm < target - 2) warnings.push(`The thumb column stays ${(target - lengtheningMm).toFixed(1)} mm short of the target: risk of a loose joint / dislocation. Consider a longer neck.`);
   // ── orientation vs references ──
   const inc = incOf(ctx, a);
-  res.cupInc = { ru: inc.ru, dp: inc.dp, ref: ctx.pastFound ? 'PAST' : 'DAST' };
+  res.cupInc = { ru: inc.ru, dp: inc.dp, ref: ctx.pastFound ? (art.past.estimated ? 'PAST (estimated)' : 'PAST') : 'DAST' };
   if (ctx.pastFound) {
-    if (inc.dp > 5) warnings.push(`Cup inclined ${inc.dp.toFixed(0)}° dorsally relative to the proximal articular surface of the trapezium: dorsal inclination raises the risk of dislocation in flexion and opposition (Brauns 2019).`);
+    if (inc.dp > 5) warnings.push(`Cup inclined ${inc.dp.toFixed(0)}° dorsally relative to the proximal articular surface of the trapezium${art.past.estimated ? ' (estimated)' : ''}: dorsal inclination raises the risk of dislocation in flexion and opposition (Brauns 2019).`);
     const off = Math.hypot(inc.ru, inc.dp);
-    if (off > 5 && Math.abs(inc.ru) <= PLAN_RULES.maxRUdeg && inc.dp <= 5) notes.push(`Cup ${off.toFixed(0)}° from parallel with the PAST (${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radial' : 'ulnar'}${Math.abs(inc.dp) >= 1 ? `, ${Math.abs(inc.dp).toFixed(0)}° ${inc.dp > 0 ? 'dorsal' : 'palmar'}` : ''}) to stay in bone${ctx.fusion ? '; turning osteotomy 1 further toward the PAST lets it sit parallel' : ''}.`);
-    if (Math.abs(inc.ru) > PLAN_RULES.maxRUdeg) warnings.push(`Cup inclined ${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radially' : 'ulnarly'} relative to the proximal articular surface (more than 20°: less stable, Brauns 2019).`);
+    if (off > 5 && Math.abs(inc.ru) <= PLAN_RULES.maxRUdeg && inc.dp <= 5) notes.push(`Cup ${off.toFixed(0)}° from parallel with the ${art.past.estimated ? 'estimated ' : ''}PAST (${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radial' : 'ulnar'}${Math.abs(inc.dp) >= 1 ? `, ${Math.abs(inc.dp).toFixed(0)}° ${inc.dp > 0 ? 'dorsal' : 'palmar'}` : ''}) to stay in bone${ctx.fusion ? '; turning osteotomy 1 further toward the PAST lets it sit parallel' : ''}.`);
+    if (Math.abs(inc.ru) > PLAN_RULES.maxRUdeg) warnings.push(`Cup inclined ${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radially' : 'ulnarly'} relative to the proximal articular surface${art.past.estimated ? ' (estimated)' : ''} (more than 20°: less stable, Brauns 2019).`);
   }
   if (art.dast) {
     const dc = len(perpTo(sub(rim, art.dast.c), a));

@@ -794,7 +794,7 @@ function renderPanel() {
     el('div', { class: 'grid2' },
       field('Volar beak cut', select([{ value: 'on', label: 'yes (oblique, technique)' }, { value: 'off', label: 'no' }], (plan.beak && plan.beak.on === false) ? 'off' : 'on', (v) => upd(() => { plan.beak = { ...(plan.beak || {}), on: v === 'on' }; }))),
       field('Beak cut offset palmar (mm)', num((plan.beak && plan.beak.offset) ?? 3.5, 0.5, (v) => upd(() => { plan.beak = { ...(plan.beak || {}), offset: v }; })))),
-    el('p', { class: 'src' }, `Cup tilts relative to the ${ev && ev.cupInc ? (ev.cupInc.ref === 'PAST' ? 'proximal (scaphotrapezial) articular surface of the trapezium' : 'distal trapezial surface') : 'trapezium'}; Brauns 2019: no dorsal tilt, radial/ulnar ≤ 20°.`)));
+    el('p', { class: 'src' }, `Cup tilts relative to the ${ev && ev.cupInc ? (ev.cupInc.ref === 'PAST' ? 'proximal (scaphotrapezial) articular surface of the trapezium' : ev.cupInc.ref === 'PAST (estimated)' ? 'proximal articular surface of the trapezium, estimated from its shape (scaphoid not identified)' : 'distal trapezial surface') : 'trapezium'}; Brauns 2019: no dorsal tilt, radial/ulnar ≤ 20°.`)));
   renderLengthCard(P);
   renderChecks(P);
   renderWarnings(P);

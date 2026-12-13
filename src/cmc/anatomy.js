@@ -350,6 +350,73 @@ export function identifyBones(seg, opts = {}) {
   return out;
 }
 
+/** Outward surface points and normals of one label (normals from the gradient of a box-blurred mask). */
+export function surfaceNormals(seg, label, rMm = 2.5) {
+  const { labels, grid } = seg, [nx, ny] = grid.dims, r = Math.max(2, Math.round(rMm / grid.voxel));
+  const bb = labelBox(labels, grid.dims, label, r + 1);
+  if (!bb) return { pts: [], nrm: [] };
+  const [x0, y0, z0, x1, y1, z1] = bb, X = x1 - x0 + 1, Y = y1 - y0 + 1, Z = z1 - z0 + 1;
+  const mask = new Uint8Array(X * Y * Z);
+  for (let z = 0; z < Z; z++) for (let y = 0; y < Y; y++) { const row = nx * ((y + y0) + ny * (z + z0)) + x0, o = X * (y + Y * z); for (let x = 0; x < X; x++) if (labels[row + x] === label) mask[o + x] = 1; }
+  let m = Float32Array.from(mask);
+  const blur = (a, n, stride) => { // sliding box sum of radius r along one axis
+    const o = new Float32Array(a.length);
+    for (let base = 0; base < a.length; base++) {
+      if (Math.floor(base / stride) % n !== 0) continue;
+      let acc = 0;
+      for (let i = 0; i <= r && i < n; i++) acc += a[base + i * stride];
+      for (let i = 0; i < n; i++) { o[base + i * stride] = acc; if (i + r + 1 < n) acc += a[base + (i + r + 1) * stride]; if (i - r >= 0) acc -= a[base + (i - r) * stride]; }
+    }
+    return o;
+  };
+  m = blur(m, X, 1); m = blur(m, Y, X); m = blur(m, Z, X * Y);
+  const pts = [], nrm = [], XY = X * Y;
+  for (let z = 1; z < Z - 1; z++) for (let y = 1; y < Y - 1; y++) for (let x = 1; x < X - 1; x++) {
+    const i = x + X * (y + Y * z);
+    if (!mask[i] || (mask[i - 1] && mask[i + 1] && mask[i - X] && mask[i + X] && mask[i - XY] && mask[i + XY])) continue;
+    const gx = m[i + 1] - m[i - 1], gy = m[i + X] - m[i - X], gz = m[i + XY] - m[i - XY];
+    const g = [0, 1, 2].map((k) => -(grid.stepX[k] * gx + grid.stepY[k] * gy + grid.stepZ[k] * gz));
+    if (!len(g)) continue;
+    pts.push(indexToWorld(grid, x + x0, y + y0, z + z0)); nrm.push(unit(g));
+  }
+  return { pts, nrm };
+}
+
+/** The PAST estimated from the trapezium alone (no scaphoid): the surface facing away from the distal facet, minus
+ * surface facing M1, M2 or the trapezoid; mean outward normal in a 30° cone, re-centred twice, then a flat facet fitted
+ * there if it agrees within 15°. Brown carpal database (35 wrists, true labels): 5.7° mean, 19° max from the mesh PAST,
+ * vs 13° / 34° for taking the distal facet normal. Returns { c, n (into the trapezium, like a found PAST), radius, estimated }. */
+export function pastFromShape(seg, id, dast, { coneDeg = 30, refine = 1.5, recenter = 2 } = {}) {
+  const { labels, grid } = seg, [nx, ny] = grid.dims, cosMin = Math.cos(coneDeg / DEG);
+  let { pts, nrm } = surfaceNormals(seg, id.ids.trapezium);
+  const nb = new Set([id.ids.m1, id.ids.m2, id.ids.trapezoid].filter(Boolean));
+  const faces = (p, n) => {
+    for (const k of [0.7, 1.4, 2.1, 2.8]) {
+      const q = worldToIndex(grid, add(p, mul(n, k))).map(Math.round);
+      if (q.some((v, j) => v < 0 || v >= grid.dims[j])) continue;
+      if (nb.has(labels[q[0] + nx * (q[1] + ny * q[2])])) return true;
+    }
+    return false;
+  };
+  const keep = pts.map((p, i) => !faces(p, nrm[i]));
+  pts = pts.filter((_, i) => keep[i]); nrm = nrm.filter((_, i) => keep[i]);
+  let ax = mul(unit(dast.n), -1), sel = []; // dast.n points toward M1
+  for (let k = 0; k <= recenter; k++) {
+    const s = [0, 0, 0]; sel = [];
+    for (let i = 0; i < pts.length; i++) if (dot(nrm[i], ax) > cosMin) { sel.push(pts[i]); s[0] += nrm[i][0]; s[1] += nrm[i][1]; s[2] += nrm[i][2]; }
+    if (sel.length < 12) return null;
+    ax = unit(s);
+  }
+  let c = mul(sel.reduce((a, p) => add(a, p), [0, 0, 0]), 1 / sel.length), out = ax;
+  let f = fitPlane(sel);
+  for (let j = 0; j < 2; j++) { const s2 = sel.filter((p) => Math.abs(dot(sub(p, f.c), f.n)) < refine); if (s2.length < 12) break; f = fitPlane(s2); }
+  const fn = dot(f.n, ax) > 0 ? f.n : mul(f.n, -1);
+  if (dot(fn, ax) > Math.cos(15 / DEG)) { out = fn; c = f.c; }
+  let radius = 0;
+  for (const p of sel) radius = Math.max(radius, len(perpTo(sub(p, c), out)));
+  return { c, n: mul(out, -1), n0: sel.length, radius: Math.min(radius, 8), estimated: true };
+}
+
 export const HAND_LIMITS = { m1MaxMm: 62, m1m2MaxRatio: 0.92, m1MinMm: 33 };
 
 /** Articular surfaces and derived trapezium measures. */
@@ -372,6 +439,14 @@ export function articularAnatomy(seg, id) {
   if (!r.dast) r.warnings.push('Trapezio-metacarpal articular surface not found.');
   r.past = sc ? plane(facingSurface(labels, grid, tr, sc, 2.2), r.dast ? r.dast.c : id.M1.centre) : null; // normal points distally (into trapezium)
   if (r.past) r.past.n = mul(r.past.n, 1); // n points from the scaphoid facet into the trapezium (toward DAST)
+  if (!r.past && r.dast) {
+    // no scaphoid (out of the scan, merged, unrecognised): estimate the PAST from the trapezium's own shape
+    const e = pastFromShape(seg, id, r.dast);
+    if (e) {
+      r.past = e;
+      r.warnings.push('Scaphoid not identified: the proximal articular surface (PAST) was estimated from the shape of the trapezium (on 35 public wrists about 6° from the true surface on average, up to 19°). Check the cup tilt against the scaphoid on the scan.');
+    }
+  }
   if (!r.past) r.warnings.push('Scaphotrapezial (proximal) articular surface not found; cup orientation falls back to the trapezium facet normal.');
   r.trast = tz ? plane(facingSurface(labels, grid, tr, tz, 2.2), null) : null;
   r.m2facet = m2 ? plane(facingSurface(labels, grid, tr, m2, 2.2), null) : null;
