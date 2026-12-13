@@ -303,7 +303,9 @@ export function identifyBones(seg, opts = {}) {
   const distal = M2 ? M2.axis : M1.axis;
   let palmar, radial;
   if (M2) {
-    let lat = m3 ? perpTo(sub(m3.base0, m2.base0), distal) : perpTo(sub(M2.base, M1.base), distal); // ulnar-ish
+    // ulnar-ish: from the M2 to the M3 shaft centre (the bases sit only ~6 mm apart, partly along the axis, and gave a
+    // radio-ulnar direction up to ~65° off on a fused hand, i.e. palmar and radial nearly swapped)
+    let lat = m3 ? perpTo(sub(m3.b.centroid, m2.b.centroid), distal) : perpTo(sub(M2.base, M1.base), distal);
     lat = unit(lat);
     if (!m3) { // without M3: the ulnar direction is away from M1, measured at the heads (less palmar offset there)
       lat = unit(perpTo(sub(M2.head, M1.head), distal));

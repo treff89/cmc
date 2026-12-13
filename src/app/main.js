@@ -583,6 +583,7 @@ function applyGizmo(id, v) {
   const plan = st.plan, ev = st.ev, c = plan.cup, ps = plan.stem;
   const r2 = (x) => Math.round(x * 100) / 100, r1d = (x) => Math.round(x * 10) / 10;
   const tilt = (k, a, R, P) => { const m = cross3(k, a); return [v * dot3(m, R), v * dot3(m, P)]; };
+  if (id.startsWith('cup.')) plan.cupEdited = true;
   switch (id) {
     case 'cup.r': c.shiftR = r2((c.shiftR || 0) + v); break;
     case 'cup.p': c.shiftP = r2((c.shiftP || 0) + v); break;
@@ -610,7 +611,7 @@ function renderImplantPop() {
   if (!k || !st.plan || !st.ev || st.mode !== 'ct' || st.view === 'xray') { box.hidden = true; if (viewer) { viewer.setGizmo(null); viewer.setIsolate(null); } return; }
   if (anim) stopMotion();
   const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
-  const upd = (fn) => { fn(); st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
+  const upd = (fn) => { const was = JSON.stringify(plan.cup); fn(); if (JSON.stringify(plan.cup) !== was) plan.cupEdited = true; st.rom = null; requestEval(); if (st.view === 'motion') requestRom(400); };
   const r1 = (x) => Math.round(x * 100) / 100;
   const btn = (label, fn, title = '') => el('button', { class: 'btn small', title, onclick: () => upd(fn) }, label);
   const sw = (c) => { const e = el('span', { class: 'sw' }); e.dataset.c = hex(c); return e; };
@@ -756,7 +757,7 @@ function renderPanel() {
     return;
   }
   const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
-  const upd = (fn) => { fn(); st.rom = null; requestEval(); };
+  const upd = (fn) => { const was = JSON.stringify(plan.cup); fn(); if (JSON.stringify(plan.cup) !== was) plan.cupEdited = true; st.rom = null; requestEval(); }; // a cup the surgeon set is kept when the osteotomy is re-cut
   if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
   renderFusionHint(P);

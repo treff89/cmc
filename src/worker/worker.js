@@ -203,7 +203,9 @@ async function fusionPlan(ids, p0, keep = null) {
   progress(p0 + 0.06, 'Planning the implant');
   await tick();
   // a moved osteotomy keeps the user's implant choices; the M1 squaring cut follows the new face
-  const plan = keep && keep.plan ? { ...keep.plan, m1Cut: autoPlan(ctx, keep.plan.system || 'touch').m1Cut } : { ...autoPlan(ctx, 'touch'), fusion: ost };
+  // a re-cut reshapes the trapezium piece: re-plan the cup for it unless the surgeon has set the cup by hand
+  let plan;
+  if (keep && keep.plan) { const ap = autoPlan(ctx, keep.plan.system || 'touch'); plan = { ...keep.plan, m1Cut: ap.m1Cut, ...(keep.plan.cupEdited ? {} : { cup: ap.cup }) }; } else plan = { ...autoPlan(ctx, 'touch'), fusion: ost };
   plan.fusion = ost;
   const { arch, image } = apView(AP_DEFAULTS);
   const meshes = await allMeshes(seg, id, p0 + 0.08, keep ? new Set([block, trapLabel]) : null);
