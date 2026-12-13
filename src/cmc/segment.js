@@ -288,14 +288,16 @@ export function splitTwoRods(mask, work, dbg = null) {
   return out;
 }
 
-export function boneStats(labels, count, grid, S, minVox = 0) {
+export function boneStats(labels, count, grid, S, minVox = 0, { box = null, only = null } = {}) {
   const [nx, ny, nz] = grid.dims;
   const n = new Float64Array(count + 1), hu = new Float64Array(count + 1), edge = new Uint8Array(count + 1);
   const pts = Array.from({ length: count + 1 }, () => []);
+  // box/only: stats of just these labels, all of which lie inside the box (a re-split fused block)
+  const [X0, Y0, Z0, X1, Y1, Z1] = box || [0, 0, 0, nx - 1, ny - 1, nz - 1];
   // subsample voxels for PCA (every voxel is fine for hand-sized grids, but cap memory)
-  for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) {
+  for (let z = Z0; z <= Z1; z++) for (let y = Y0; y <= Y1; y++) for (let x = X0, i = X0 + nx * (y + ny * z); x <= X1; x++, i++) {
     const l = labels[i];
-    if (l <= 0) continue;
+    if (l <= 0 || (only && !only.has(l))) continue;
     n[l]++; hu[l] += S[i];
     if (x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1) edge[l] = 1;
     if (((x + y + z) & 1) === 0) pts[l].push(x, y, z);

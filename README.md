@@ -16,10 +16,16 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - M1 longer than 62 mm or shorter than 33 mm;
    - M1 more than 0.92 of M2's length;
    - a "trapezium" touching neither the scaphoid nor the trapezoid. Without this check, a fused thumb's finger ray was taken for it.
-2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile (cortical inner width every 1 mm).
+
+   The scaphoid (which gives the PAST) is the trapezium's neighbour that meets the radius. Otherwise it is the most proximal carpal neighbour that touches no metacarpal: the trapezoid meets M2 and the capitate M3. Its contact is often larger than the scaphoid's, and ranking by contact size used to give a PAST from the wrong bone.
+2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile every 1 mm.
+   - **Cortex and canal:** 72 rays from the centre of each cross-section follow the HU profile. The endosteal and periosteal edges are where it falls to half the local cortical peak (between peak and marrow inside, between peak and soft tissue outside). This holds up where a global threshold fails: thin or porotic cortex, the metaphysis, and a bone the segmentation left hollow or split. The older threshold canal is the fallback when fewer than 70% of the rays show a cortex.
+   - **Bone quality screen:** the cancellous HU of the capitate (median ≥ 2 mm inside the bone) and the second metacarpal cortical percentage (2MCP: cortex over total width at mid-diaphysis, radio-ulnar, from the rays). A **red card** appears below 307 HU (Johnson 2016, sens 86% / spec 94% vs DXA) or below 50% 2MCP (Schreiber 2017); an amber one when 2MCP is below 60%. The trapezium HU (the cup bed) is shown too. Case 1 screens osteoporotic on both (262 HU, 44%) and case 2 normal on both (402 HU, 68%). HU depend on the scanner and kernel, so this is a prompt for DXA, not a diagnosis.
 3. **Automatic plan (TOUCH defaults).**
-   - Cup: 9 mm conical, centred in the trapezium. It is aimed close to parallel with the proximal (scaphotrapezial) articular surface: 80% the PAST normal, 20% the distal surface normal, within the Brauns 2019 limits. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
-   - Stem: the largest size that fills ≤ 94% of the canal (width and depth), seated flush with the M1 cut. Its axis is fitted to the canal centreline (midway between the endosteal walls) over the stem's length, not to the whole-bone axis, so it sits centred in the canal.
+   - Cup: 9 mm conical, centred in the trapezium, **parallel to the proximal (scaphotrapezial) articular surface** (PAST): Brauns 2019, Knappe 2024, Athlani 2026. Bone cover is found by moving the cup (radially, or a less deep cut; Van Royen 2025), not by tilting it off the PAST. A tilt costs as much as 0.5% of the cup outside the bone per degree. The trapezial cut is placed to keep the cup inside the bone, and the cup rim is left 1 mm proud of the cut (0.5 mm for spherical cups).
+     - Before December 2026 the aim blended in 20% of the distal-surface normal and penalised tilt weakly. Cases 1 and 2 then came out 12–16° radial to the PAST; they are now parallel with the same or better cover.
+     - After a fusion takedown the distal face is a saw cut 50–60° off the PAST. The aim used to fall back to that face and tilted the cup ~55° off the PAST.
+   - Stem: the largest size that fills ≤ 91% of the canal (width and depth, ray-measured canal), seated flush with the M1 cut. Its axis is fitted to the canal centreline (midway between the endosteal walls) over the stem's length, not to the whole-bone axis, so it sits centred in the canal.
    - Neck: 15° offset, with its length chosen for the length target.
    - Resection: the M1 base cut perpendicular to its axis, plus a volar beak cut.
 4. **Manual adjustment.**
@@ -78,7 +84,10 @@ See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimen
    - Osteotomy 2 (M1 side) is the usual M1 resection, square to the shaft just past the oblique face.
    - An optional wafer takes out more fusion mass when the thumb would be too long.
    - The cut faces become the joint surfaces for the plan. Lengthening is measured against the fused thumb.
-   - Click the cut plane (or *Place in 3D*) to move or tilt it with handles or buttons. This is done on the fused pre-op bones with the old hardware shown; each change re-cuts the block and keeps the implant choices.
+   - Click the cut plane (or *Place in 3D*) to move or tilt it with handles or buttons. This is done on the fused pre-op bones with the old hardware shown.
+     - The plane moves at once. The bone is re-cut 0.8 s after the last click, and the controls never lock.
+     - Changes made during a re-cut are sent as one follow-up with the latest cut. The implant choices are kept.
+     - A re-cut only scans the fused block's box and reuses the other bones' statistics and contacts. It no longer re-meshes the hardware.
    - Each cut gets a **cutting guide**: where osteotomy 1 leaves the dorsal, palmar, radial and ulnar cortex, measured from the MP joint (the tip of the M1 head). The guide also gives the M1 left after osteotomy 2. These references can be found in theatre; the old joint line cannot.
    - Old screw tracks within 1 mm of the cup bed or the stem are flagged as a share of the cup or stem surface.
    - The PDF adds a pre-op view of the fused bones with the cut plane and hardware, and a takedown sequence built from the plan.

@@ -152,11 +152,12 @@ worker.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'progress') { if (!$('#intro').hidden) progress(m.fraction, m.label); else hud(m.label); return; }
   if (m.type === 'error') {
+    if (st.ostBusy) { st.ostBusy = false; st.ostQueued = false; ostStatus(); }
     if (!$('#intro').hidden) { $('#progress').hidden = true; showError(m.message); } else toast(m.message, 'bad');
     return;
   }
   if (m.type === 'scanned') showSeries(m.result, m.message);
-  else if (m.type === 'analyzed') onAnalyzed(m.payload);
+  else if (m.type === 'analyzed') { if (!(m.payload && m.payload.keep)) { st.ostBusy = false; st.ostQueued = false; } onAnalyzed(m.payload); }
   else if (m.type === 'evaluated') { if (m.seq === st.seq) onEvaluated(m.payload); }
   else if (m.type === 'rom') { if (m.seq === st.romSeq) onRom(m.payload); }
   else if (m.type === 'pose') { if (m.seq === st.poseSeq) onPose(m.payload); }
@@ -258,6 +259,23 @@ function renderFusionHint(P) {
     el('div', { class: 'row gap' }, el('button', { class: 'btn primary small', onclick: replanAsFusion }, 'Plan as a fusion takedown'),
       el('span', { class: 'small muted' }, 'Re-runs the analysis (about as long as the first).'))));
 }
+/** Red / amber card when the CT suggests osteoporosis or osteopenia (capitate HU, second metacarpal cortex). */
+function renderBoneQuality(P) {
+  const q = st.a && st.a.boneQuality;
+  if (!q || !q.level || q.level === 'ok') return;
+  const bad = q.level === 'osteoporosis';
+  P.append(el('div', { class: `card ${bad ? 'alert' : 'hint'}` },
+    el('h3', {}, bad ? 'Osteoporosis likely' : 'Osteopenia possible'),
+    el('p', { class: 'small' }, `From this CT: ${q.reasons.join('; ')}.`),
+    el('p', { class: 'small' }, 'Poor bone stock may compromise press-fit fixation of the cup and stem. This is an opportunistic screen, not a diagnosis: HU depend on the scanner, tube voltage and kernel. Consider DXA.'),
+    bonesQualityKv(q)));
+}
+function bonesQualityKv(q) {
+  return el('div', { class: 'kv small' },
+    q.capitateHU != null ? el('span', { class: 'k', title: 'Median HU at least 2 mm inside the capitate (Johnson 2016: osteoporosis below 307 HU)' }, 'Capitate cancellous bone') : null, q.capitateHU != null ? el('span', { class: 'v' }, `${Math.round(q.capitateHU)} HU`) : null,
+    q.trapeziumHU != null ? el('span', { class: 'k', title: 'Median HU at least 2 mm inside the trapezium: the bed of the cup' }, 'Trapezium cancellous bone') : null, q.trapeziumHU != null ? el('span', { class: 'v' }, `${Math.round(q.trapeziumHU)} HU`) : null,
+    q.m2 ? el('span', { class: 'k', title: 'Second metacarpal cortical percentage at mid-diaphysis, across the radio-ulnar width (Schreiber 2017: osteopenia below 60%, osteoporosis below 50%)' }, 'M2 cortex (2MCP)') : null, q.m2 ? el('span', { class: 'v' }, `${Math.round(100 * q.m2.mcp)}% · ${q.m2.cortexMm.toFixed(1)} of ${q.m2.outerMm.toFixed(1)} mm`) : null);
+}
 function replanAsFusion() {
   if (!st.lastSeries) return;
   $('#opt-fusion').checked = true; $('#opt-metal').checked = true;
@@ -269,10 +287,17 @@ function replanAsFusion() {
 // ── CMC1 fusion takedown: the osteotomy splitting the fused block ──
 /** The cut moved: the worker re-split the block and rebuilt the two pieces; the user's implant choices are kept. */
 function onRecut(a) {
-  st.a = a; st.rom = null; st.ostBusy = false;
+  st.ostBusy = false;
+  // the surgeon kept adjusting while this cut was being made: show these pieces, then cut again with the latest
+  const newer = st.ostQueued ? st.plan.fusion : null;
+  st.ostQueued = false;
+  if (!a.hardwareMesh && st.a && st.a.hardwareMesh) a.hardwareMesh = st.a.hardwareMesh; // not re-sent on a re-cut
+  st.a = a; st.rom = null;
   viewer.setCase(a, { keepCamera: true });
+  if (newer) a = { ...a, fusion: { ...a.fusion, ost: newer } };
   viewer.setFusion(a);
   st.plan = { ...a.plan, lengthTarget: st.plan ? st.plan.lengthTarget || 0 : 0, edits: st.plan ? st.plan.edits : [] };
+  if (newer) { st.plan.fusion = newer; hud(null); requestEval(); if (!st.ostT) recutNow(newer, false); return; }
   if (a.drr) setCtRadiograph(a, null);
   hud(null);
   requestEval();
@@ -285,15 +310,26 @@ function ostAxes(o) {
   if (fr.palmar && dot3(v, fr.palmar) < 0) v = v.map((x) => -x);
   return { n, u, v };
 }
+/** Ask the worker for a re-cut; one at a time: changes made meanwhile are sent as one follow-up when it is back. */
+function recutNow(o, reset) {
+  if (st.ostBusy) { st.ostQueued = true; ostStatus(); return; }
+  st.ostBusy = true;
+  ostStatus();
+  worker.postMessage({ type: 'osteotomy', ost: reset ? null : o, reset, plan: st.plan });
+}
+/** Non-blocking status of the re-cut in the osteotomy controls. */
+function ostStatus() {
+  for (const e of document.querySelectorAll('.ost-status')) e.textContent = st.ostBusy ? (st.ostQueued ? 'Re-cutting… your latest change follows' : 'Re-cutting the bone… keep adjusting') : st.ostT ? 'Re-cut when you pause…' : '';
+}
 function sendOst(o, reset = false) {
   st.plan.fusion = o;
   viewer.setFusion({ ...st.a, fusion: { ...st.a.fusion, ost: o } }); // the plane moves at once; the bone follows
   if (st.impSel === 'osteotomy') renderImplantPop();
   clearTimeout(st.ostT);
-  st.ostT = setTimeout(() => {
-    st.ostBusy = true; hud('Cutting the osteotomy and rebuilding the two pieces…');
-    worker.postMessage({ type: 'osteotomy', ost: reset ? null : o, reset, plan: st.plan });
-  }, 350);
+  if (st.ostBusy) st.ostQueued = true;
+  // wait for a pause in the clicking, so several nudges cost one re-cut
+  st.ostT = setTimeout(() => { st.ostT = null; recutNow(st.plan.fusion, reset); }, reset ? 0 : 800);
+  ostStatus();
 }
 function moveOst(fn) { const o = st.plan.fusion; if (!o) return; sendOst(fn({ ...o, p: [...o.p], n: [...o.n] })); }
 /** 15, 'radial', 'ulnar' -> "15° radial"; -15 -> "15° ulnar". */
@@ -310,7 +346,7 @@ function applyOstGizmo(id, v) {
 /** Controls shared by the side-panel card and the popover. */
 function ostControls() {
   const F = st.a.fusion, o = st.plan.fusion || F.ost, ev = st.ev;
-  const b = (label, fn, title = '') => el('button', { class: 'btn small', title, disabled: !!st.ostBusy, onclick: () => moveOst(fn) }, label);
+  const b = (label, fn, title = '') => el('button', { class: 'btn small', title, onclick: () => moveOst(fn) }, label);
   const sw = (c) => { const e = el('span', { class: 'sw' }); e.dataset.c = hex(c); return e; };
   const row = (c, name, minus, value, plus) => el('div', { class: 'nrow' }, el('span', { class: 'k' }, c != null ? sw(c) : null, name), minus, el('span', { class: 'v' }, value), plus);
   const lvl = dot3(o.p.map((x, i) => x - F.def.p[i]), F.def.n);
@@ -325,8 +361,9 @@ function ostControls() {
     row(GIZMO.palmar, 'Tilt', b('dorsal', (q) => ostTilt(q, ostAxes(q).u, 2)), tiltWords(tiltP, 'palmar', 'dorsal'), b('palmar', (q) => ostTilt(q, ostAxes(q).u, -2))),
     row(null, 'Wafer removed', b('−', (q) => ({ ...q, gap: Math.max(0, Math.round(((q.gap || 0) - 0.5) * 10) / 10) })), `${fmt(o.gap || 0, 1)} mm`, b('+', (q) => ({ ...q, gap: Math.round(((q.gap || 0) + 0.5) * 10) / 10 }))),
     el('div', { class: 'row gap wrap' },
-      el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Cut square to the M1 shaft at the current level', onclick: () => moveOst((q) => ({ ...q, n: [...F.def.n], pastW: 0 })) }, 'Square to M1 shaft'),
-      el('button', { class: 'btn small', disabled: !!st.ostBusy, title: 'Back to the automatic osteotomy: the old joint line, turned halfway toward parallel with the PAST', onclick: () => sendOst(F.ost, true) }, 'Default')),
+      el('button', { class: 'btn small', title: 'Cut square to the M1 shaft at the current level', onclick: () => moveOst((q) => ({ ...q, n: [...F.def.n], pastW: 0 })) }, 'Square to M1 shaft'),
+      el('button', { class: 'btn small', title: 'Back to the automatic osteotomy: the old joint line, turned halfway toward parallel with the PAST', onclick: () => sendOst(F.ost, true) }, 'Default'),
+      el('span', { class: 'small muted ost-status' }, '')),
     el('div', { class: 'kv' },
       el('span', { class: 'k' }, 'Cut from square to the M1 shaft'), el('span', { class: 'v' }, `${fmt(fromSquare, 0)}°${o.pastW ? ` (${Math.round(o.pastW * 100)}% to PAST)` : ''}`),
       ...(ev && ev.cutGuide && ev.cutGuide.ost1 ? [el('span', { class: 'k', title: 'Where osteotomy 1 leaves the cortex, measured along the M1 from the tip of its head (the MP joint): marks the cut in theatre' }, 'Cut 1 at the cortex, from the MP joint'),
@@ -591,7 +628,7 @@ function renderImplantPop() {
       { id: 'ost.tr', type: 'turn', dir: A.v, color: GIZMO.radial }, // turns the cut to face radially/ulnarly
       { id: 'ost.tp', type: 'turn', dir: A.u, color: GIZMO.palmar, r: 0.98 },
     ] };
-    note = 'Shown on the fused (pre-op) bones with the old hardware. Each change re-cuts the block and rebuilds the two pieces.';
+    note = 'Shown on the fused (pre-op) bones with the old hardware. The plane moves at once; the bone is re-cut when you pause, and you can keep adjusting meanwhile.';
   } else if (k === 'cup') {
     const cup = cupOf(sys, plan.cup.id), c = plan.cup;
     title = `Cup · ${cup.shape} Ø${val(cup.d)} mm`;
@@ -646,11 +683,11 @@ function renderImplantPop() {
   }
   const L = ev.length.lengtheningMm, tgt = plan.lengthTarget || 0;
   box.innerHTML = '';
-  box.append(
+  box.append(...[
     el('div', { class: 'row' }, el('b', {}, title), el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', title: 'Close', onclick: closeImplantPop }, '✕')),
     ...rows,
     k === 'osteotomy' ? null : el('div', { class: 'nrow' }, el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L))),
-    el('p', { class: 'small muted' }, `${note ? `${note} ` : ''}In the view, drag an arrow to move it or a ring to turn it (colours match the rows). Click another component, or empty space, to close.`));
+    el('p', { class: 'small muted' }, `${note ? `${note} ` : ''}In the view, drag an arrow to move it or a ring to turn it (colours match the rows). Click another component, or empty space, to close.`)].filter(Boolean));
   paintSwatches(box);
   box.hidden = false;
   viewer.setIsolate(k);
@@ -723,6 +760,7 @@ function renderPanel() {
   if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
   renderFusionHint(P);
+  renderBoneQuality(P);
   renderFusionCard(P);
   // implant
   const cupSel = select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)} mm (h ${val(c.h)} mm)${c.ref ? ' · ' + c.ref : ''}` })), plan.cup.id, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, plan.cup.id)); plan.cup.id = v; if ((plan.cup.proud ?? was) === was) plan.cup.proud = cupProudDefault(cupOf(sys, v)); }));
@@ -1124,6 +1162,14 @@ async function buildReport() {
       ['Stem canal fill', ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'],
       ...(st.rom ? [['Functional envelope free of impingement', fmt(st.rom.envelopeFreePct, 0, '%'), st.rom.envelopeFreePct < 70 ? 'bad' : st.rom.envelopeFreePct < 90 ? 'warn' : null]] : []),
     ]);
+    { // bone quality screen
+      const q = st.a.boneQuality;
+      if (q && q.level) {
+        doc.heading('Bone quality (CT screen)', 12);
+        if (q.level !== 'ok') doc.para(`${q.level === 'osteoporosis' ? 'OSTEOPOROSIS LIKELY' : 'Osteopenia possible'}: ${q.reasons.join('; ')}. Opportunistic screen (HU depend on scanner and kernel); consider DXA.`, { size: 9.5, color: q.level === 'osteoporosis' ? [0.75, 0.05, 0.05] : [0.6, 0.4, 0.0] });
+        doc.para(`Capitate cancellous ${q.capitateHU != null ? Math.round(q.capitateHU) + ' HU' : 'n/a'} (osteoporosis < 307, Johnson 2016) · trapezium ${q.trapeziumHU != null ? Math.round(q.trapeziumHU) + ' HU' : 'n/a'} · M2 cortex ${q.m2 ? Math.round(100 * q.m2.mcp) + '%' : 'n/a'} (osteopenia < 60%, osteoporosis < 50%, Schreiber 2017)`, { size: 9 });
+      }
+    }
     if (ev.warnings.length || ev.notes.length) { doc.heading('Warnings', 12); for (const w of ev.warnings) doc.para(`• ${w}`, { size: 9.5, color: [0.6, 0.1, 0.1] }); for (const w of ev.notes) doc.para(`• ${w}`, { size: 9.5 }); }
     const was = st.view;
     if (st.view === 'xray') setView('plan');
@@ -1191,6 +1237,6 @@ async function buildReport() {
   for (const s of Object.values(SOURCES)) doc.para(`• ${s}`, { size: 9 });
   return doc.build();
 }
-window.__cmc = { st, buildReport, loadPlanFile, get viewer() { return viewer; } };
+window.__cmc = { st, worker, buildReport, loadPlanFile, get viewer() { return viewer; } };
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 function jpegOf(canvas) { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.fillStyle = '#151a21'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', 0.92); }

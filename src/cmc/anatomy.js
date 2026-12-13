@@ -16,11 +16,13 @@ import { add, sub, mul, dot, cross, unit, len, dist, pca3, fitPlane, angle, perp
 const LONG_RATIO = 1.75;
 
 /** Contacts between labelled bones (including gaps up to maxGap voxels along the grid axes). */
-export function boneContacts(labels, dims, maxGap = 3) {
+export function boneContacts(labels, dims, maxGap = 3, { box = null, only = null } = {}) {
   const [nx, ny, nz] = dims, plane = nx * ny;
   const map = new Map();
   const offs = [1, nx, plane];
-  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
+  // box: scan only there (contacts of the `only` labels inside it; the caller grows it by maxGap)
+  const [X0, Y0, Z0, X1, Y1, Z1] = box || [0, 0, 0, nx - 1, ny - 1, nz - 1];
+  for (let z = Z0; z <= Z1; z++) for (let y = Y0; y <= Y1; y++) for (let x = X0, v = X0 + nx * y + plane * z; x <= X1; x++, v++) {
     const a = labels[v];
     if (a <= 0) continue;
     const c3 = [x, y, z];
@@ -31,6 +33,7 @@ export function boneContacts(labels, dims, maxGap = 3) {
         const b = labels[v + g * offs[ax]];
         if (b === a) break;
         if (b <= 0) continue;
+        if (only && !only.has(a) && !only.has(b)) break;
         const lo = Math.min(a, b), hi = Math.max(a, b), key = lo * 65536 + hi;
         let e = map.get(key);
         if (!e) { e = { a: lo, b: hi, n: 0, sx: 0, sy: 0, sz: 0 }; map.set(key, e); }
@@ -44,9 +47,13 @@ export function boneContacts(labels, dims, maxGap = 3) {
 
 /** World-space points of one label (every `step`-th voxel). */
 export function labelPoints(labels, grid, label, step = 1) {
-  const [nx, ny, nz] = grid.dims;
+  const [nx, ny] = grid.dims;
   const pts = [];
-  for (let z = 0; z < nz; z += step) for (let y = 0; y < ny; y += step) for (let x = 0; x < nx; x += step) {
+  const bb = labelBox(labels, grid.dims, label);
+  if (!bb) return pts;
+  // same voxels as a whole-grid scan from 0 in `step`s
+  const s0 = (a) => Math.ceil(a / step) * step;
+  for (let z = s0(bb[2]); z <= bb[5]; z += step) for (let y = s0(bb[1]); y <= bb[4]; y += step) for (let x = s0(bb[0]); x <= bb[3]; x += step) {
     if (labels[x + nx * (y + ny * z)] === label) pts.push(indexToWorld(grid, x, y, z));
   }
   return pts;
@@ -55,36 +62,49 @@ export function labelPoints(labels, grid, label, step = 1) {
 /** Voxels of label `a` within `gapMm` of label `b` (world points) - an articular facing surface. */
 export function facingSurface(labels, grid, a, b, gapMm = 2.0) {
   const [nx, ny, nz] = grid.dims, plane = nx * ny;
-  const r = Math.max(1, Math.round(gapMm / grid.voxel));
-  // mark b's voxels, dilate by r with a cheap separable box (Chebyshev) - fine for a contact patch
-  const N = plane * nz;
+  const r = Math.max(1, Math.round(gapMm / grid.voxel)), r2 = r * r;
   const out = [];
-  // bounding box of b
-  let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
-  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) if (labels[v] === b) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
-  }
-  if (x1 < 0) return out;
-  const bx0 = Math.max(0, x0 - r), by0 = Math.max(0, y0 - r), bz0 = Math.max(0, z0 - r);
-  const bx1 = Math.min(nx - 1, x1 + r), by1 = Math.min(ny - 1, y1 + r), bz1 = Math.min(nz - 1, z1 + r);
-  const r2 = r * r;
-  const offs = [];
-  for (let dz = -r; dz <= r; dz++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy + dz * dz <= r2) offs.push([dx, dy, dz]);
-  for (let z = bz0; z <= bz1; z++) for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+  const bb = labelBox(labels, grid.dims, b, r), ba = labelBox(labels, grid.dims, a);
+  if (!bb || !ba) return out;
+  // surface voxels of a whose squared voxel distance to b is <= r^2 (a ball of radius r), via an exact separable
+  // squared distance transform of b over b's box grown by r
+  const X0 = Math.max(bb[0], ba[0]), Y0 = Math.max(bb[1], ba[1]), Z0 = Math.max(bb[2], ba[2]);
+  const X1 = Math.min(bb[3], ba[3]), Y1 = Math.min(bb[4], ba[4]), Z1 = Math.min(bb[5], ba[5]);
+  if (X0 > X1 || Y0 > Y1 || Z0 > Z1) return out;
+  const [bx0, by0, bz0] = bb, cx = bb[3] - bx0 + 1, cy = bb[4] - by0 + 1, cz = bb[5] - bz0 + 1, cp = cx * cy;
+  const INF = 1e9, D = new Float64Array(cx * cy * cz);
+  for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) D[x + cx * y + cp * z] = labels[x + bx0 + nx * (y + by0) + plane * (z + bz0)] === b ? 0 : INF;
+  edt3(D, cx, cy, cz);
+  for (let z = Z0; z <= Z1; z++) for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
     const v = x + nx * y + plane * z;
     if (labels[v] !== a) continue;
-    // surface voxel of a?
+    if (D[x - bx0 + cx * (y - by0) + cp * (z - bz0)] > r2) continue;
     let surf = false;
     if (x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1) surf = true;
     else if (labels[v - 1] !== a || labels[v + 1] !== a || labels[v - nx] !== a || labels[v + nx] !== a || labels[v - plane] !== a || labels[v + plane] !== a) surf = true;
-    if (!surf) continue;
-    for (const [dx, dy, dz] of offs) {
-      const xx = x + dx, yy = y + dy, zz = z + dz;
-      if (xx < 0 || yy < 0 || zz < 0 || xx >= nx || yy >= ny || zz >= nz) continue;
-      if (labels[xx + nx * yy + plane * zz] === b) { out.push(indexToWorld(grid, x, y, z)); break; }
-    }
+    if (surf) out.push(indexToWorld(grid, x, y, z));
   }
   return out;
+}
+
+/** In-place exact squared Euclidean distance transform (Felzenszwalb-Huttenlocher), voxel units; 0 = feature. */
+export function edt3(D, cx, cy, cz) {
+  const nmax = Math.max(cx, cy, cz), f = new Float64Array(nmax), d = new Float64Array(nmax), v = new Int32Array(nmax), zz = new Float64Array(nmax + 1);
+  const line = (n) => {
+    let k = 0; v[0] = 0; zz[0] = -Infinity; zz[1] = Infinity;
+    for (let q = 1; q < n; q++) {
+      if (f[q] >= 1e9 && f[v[k]] >= 1e9) { /* both far: the parabola of q never wins over a finite one */ }
+      let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= zz[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; zz[k] = s; zz[k + 1] = Infinity;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (zz[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+  };
+  const cp = cx * cy;
+  for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) { const o = cx * y + cp * z; for (let x = 0; x < cx; x++) f[x] = D[o + x]; line(cx); for (let x = 0; x < cx; x++) D[o + x] = d[x]; }
+  for (let z = 0; z < cz; z++) for (let x = 0; x < cx; x++) { const o = x + cp * z; for (let y = 0; y < cy; y++) f[y] = D[o + cx * y]; line(cy); for (let y = 0; y < cy; y++) D[o + cx * y] = d[y]; }
+  for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) { const o = x + cx * y; for (let z = 0; z < cz; z++) f[z] = D[o + cp * z]; line(cz); for (let z = 0; z < cz; z++) D[o + cp * z] = d[z]; }
 }
 
 function bboxOfLabel(labels, dims, l) {
@@ -131,7 +151,12 @@ export function longBone(pts, toward = null, { iter = 1, from = 0.25, to = 0.75 
 export function identifyBones(seg, opts = {}) {
   const { labels, grid, bones } = seg;
   const warnings = [];
-  const contacts = boneContacts(labels, grid.dims, Math.max(2, Math.round(1.2 / grid.voxel)));
+  // opts.contactsBase = { list, changed: Set, box }: contacts of the unchanged labels (from before a re-split) plus a
+  // scan of the box where the changed labels are
+  const gapV = Math.max(2, Math.round(1.2 / grid.voxel));
+  const contacts = opts.contactsBase
+    ? [...opts.contactsBase.list.filter((c) => !opts.contactsBase.changed.has(c.a) && !opts.contactsBase.changed.has(c.b)), ...boneContacts(labels, grid.dims, gapV, { box: opts.contactsBase.box, only: opts.contactsBase.changed })]
+    : boneContacts(labels, grid.dims, gapV);
   const byLabel = new Map(bones.map((b) => [b.label, b]));
   const partners = (l) => contacts.filter((c) => c.a === l || c.b === l).map((c) => ({ other: c.a === l ? c.b : c.a, n: c.n, at: indexToWorld(grid, ...c.ijk) }));
   for (const b of bones) {
@@ -213,14 +238,14 @@ export function identifyBones(seg, opts = {}) {
     if (merged.length) {
       for (let v = 0; v < labels.length; v++) for (const q of merged) if (labels[v] === q.label) labels[v] = trap.label;
       for (const q of merged) { trap.volumeMm3 += q.volumeMm3; q.mergedInto = trap.label; }
-      delete seg._boxes;
+      delete seg._boxes; invalidateBoxes(labels);
       warnings.push(`The trapezium was found in ${merged.length + 1} pieces and joined; check it in the 3D view.`);
       // contacts changed: recompute
       contacts.length = 0;
       contacts.push(...boneContacts(labels, grid.dims, Math.max(2, Math.round(1.2 / grid.voxel))));
     }
   }
-  if (opts.extraTrapezium && opts.extraTrapezium.length) { for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label; delete seg._boxes; }
+  if (opts.extraTrapezium && opts.extraTrapezium.length) { for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label; delete seg._boxes; invalidateBoxes(labels); }
   const trapPts = labelPoints(labels, grid, trap.label);
   const trapC = pca3(trapPts).c;
   // M2: other metacarpal with base nearest the trapezium
@@ -250,11 +275,27 @@ export function identifyBones(seg, opts = {}) {
     if (tz) trapezoid = tz.o;
   }
   {
-    const prox = trapPartners.filter((p) => p.o.compact && (!trapezoid || p.other !== trapezoid.label) && (!m2 || p.other !== m2.b.label))
-      .map((p) => ({ ...p, side: dot(sub(p.at, trapC), M1.axis) }))
-      .filter((p) => p.side < 0)
-      .sort((a, b) => b.n - a.n);
-    if (prox[0]) scaphoid = prox[0].o;
+    // the scaphoid: a carpal-sized neighbour on the proximal side of the trapezium (along M1) that touches no
+    // metacarpal (the trapezoid meets M2, the capitate M3), the most proximal one. Contact size misleads: the trapezoid
+    // or capitate contact is often larger; and the scaphoid is elongated, so "compact" is not required.
+    const mcs = new Set(cands.map((c) => c.b.label));
+    const touchesMc = (l) => partners(l).some((q) => q.n >= 60 && mcs.has(q.other) && q.other !== m1.b.label);
+    // the radius (usually cut by the scan edge): the largest wide bone that is not a metacarpal. Of the trapezium's
+    // neighbours only the scaphoid meets it.
+    const radius = bones.filter((o) => !mcs.has(o.label) && o.volumeMm3 >= 6000 && o.extents[1] >= 22).sort((a, b) => b.volumeMm3 - a.volumeMm3)[0];
+    const touchesRadius = (l) => !!radius && partners(l).some((q) => q.other === radius.label && q.n >= 100);
+    const carpalSized = (o) => o.volumeMm3 >= 700 && o.volumeMm3 <= 4500 && o.extents[0] <= 38;
+    const prox = trapPartners.filter((p) => p.n >= 30 && carpalSized(p.o) && (!trapezoid || p.other !== trapezoid.label) && (!m2 || p.other !== m2.b.label) && (!m3 || p.other !== m3.b.label))
+      .map((p) => ({ ...p, ax: dot(sub(p.at, trapC), M1.axis), mc: touchesMc(p.other), rad: touchesRadius(p.other) }))
+      .filter((p) => p.ax < 0)
+      .sort((a, b) => (b.rad - a.rad) || (a.mc - b.mc) || (a.ax - b.ax));
+    if (opts.debugScaphoid) console.log('scaphoid candidates', prox.map((p) => `${p.other}:n${p.n}:ax${p.ax.toFixed(1)}:mc${p.mc ? 1 : 0}:rad${p.rad ? 1 : 0}`).join(' '));
+    if (prox[0] && (prox[0].rad || !prox[0].mc)) scaphoid = prox[0].o;
+    // trapezoid not found through M2: the compact neighbour with the largest contact that is not the scaphoid
+    if (!trapezoid) {
+      const tz = trapPartners.filter((p) => p.o.compact && p.n >= 30 && (!scaphoid || p.other !== scaphoid.label) && carpalSized(p.o) && (!m2 || p.other !== m2.b.label)).sort((a, b) => b.n - a.n)[0];
+      if (tz) trapezoid = tz.o;
+    }
   }
   // frame
   const distal = M2 ? M2.axis : M1.axis;
@@ -385,10 +426,13 @@ export function sampler(seg) {
  */
 const METAL_HU = 2600; // as segment.js metalHU
 
-export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } = {}) {
-  const S = sampler(seg), m1 = id.ids.m1, ax = id.M1.axis;
+export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9, bone = 'm1', method = 'rays' } = {}) {
+  const LB = bone === 'm2' ? id.M2 : id.M1;
+  if (!LB) return null;
+  const S = sampler(seg), m1 = id.ids[bone], ax = LB.axis;
   // bone frame from the mid-shaft section: wide axis = radio-ulnar
-  const L = id.M1.length;
+  const L = LB.length;
+  id = { ...id, M1: LB }; // below, "M1" is the bone being profiled
   const mid = [];
   for (let t = 0.35 * L; t <= 0.65 * L; t += 1.5) {
     const c = add(id.M1.base, mul(ax, t));
@@ -402,7 +446,7 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
   let wDir = unit(perpTo(pc.vecs[0], ax));
   let dDir = unit(cross(ax, wDir));
   // palmar side of the thumb metacarpal faces the second metacarpal / palm
-  const toPalm = id.M2 ? sub(id.M2.centre, id.M1.centre) : id.frame.palmar;
+  const toPalm = bone === 'm1' && id.M2 ? sub(id.M2.centre, id.M1.centre) : id.frame.palmar;
   if (dot(dDir, toPalm) < 0) dDir = mul(dDir, -1);
   if (dot(cross(dDir, ax), wDir) < 0) wDir = mul(wDir, -1); // right-handed (w, d, axis)
   // cortical threshold from the shaft: HU of the densest 30% of the bone pixels at mid-shaft
@@ -422,11 +466,12 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
   let cen = [0, 0];
   for (let t = 0; t <= Math.min(to, L - 3); t += step) {
     const c = add(add(id.M1.base, mul(ax, t)), add(mul(wDir, cen[0]), mul(dDir, cen[1])));
-    const bone = new Uint8Array(n * n), soft = new Uint8Array(n * n), hu = new Float32Array(n * n);
+    const bone = new Uint8Array(n * n), soft = new Uint8Array(n * n), hu = new Float32Array(n * n), raw = new Float32Array(n * n);
     let metal = 0;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const p = add(c, add(mul(wDir, -R + i * res), mul(dDir, -R + j * res)));
-      if (Math.hypot(-R + i * res - cen[0], -R + j * res - cen[1]) < 5 && S.hu(p) >= METAL_HU) metal++;
+      raw[i + n * j] = S.hu(p);
+      if (Math.hypot(-R + i * res - cen[0], -R + j * res - cen[1]) < 5 && raw[i + n * j] >= METAL_HU) metal++;
       if (S.label(p) !== m1) continue;
       bone[i + n * j] = 1;
       hu[i + n * j] = S.hu(p);
@@ -479,12 +524,16 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
       for (let j = 0; j < n; j++) if (m[ci + n * j]) { j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
       return { w: (i1 - i0 + 1) * res, d: (j1 - j0 + 1) * res, area: k * res * res, c: [-R + (sx / k) * res, -R + (sy / k) * res], mid: [-R + ((i0 + i1) / 2) * res, -R + ((j0 + j1) / 2) * res] };
     };
-    const o = meas(ob), cm = cn ? meas(cn) : null;
+    const o = meas(ob), cm0 = cn ? meas(cn) : null;
     // the canal cannot leak outside the outer bone: a soft region larger than 90% of the section is a cortex gap
-    const canal = cm && cm.area < 0.9 * o.area ? cm : null;
+    const canalT = cm0 && cm0.area < 0.9 * o.area ? cm0 : null;
+    // endosteal / periosteal edges found along rays at the half-maximum of the local cortical peak (independent of a
+    // global threshold, which misses thin or porotic cortex and the metaphysis); the threshold canal is the fallback
+    const rays = method === 'rays' && !(metal >= 4) ? cortexRays(raw, ob, n, res, R, o.c) : null;
+    const canal = rays && rays.canal ? rays.canal : canalT;
     // centre: of the outer bone; canalCentre: midway between the endosteal walls (where a centred stem sits)
     const canalCentre = canal ? add(c, add(mul(wDir, canal.mid[0]), mul(dDir, canal.mid[1]))) : null;
-    out.push({ t, ok: true, outer: o, canal, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))), canalCentre, metal: metal >= 4 });
+    out.push({ t, ok: true, outer: o, canal, canalT, cortex: rays && rays.cortex, centre: add(c, add(mul(wDir, o.c[0]), mul(dDir, o.c[1]))), canalCentre, metal: metal >= 4 });
     cen = [cen[0] + o.c[0], cen[1] + o.c[1]];
   }
   // a screw across the canal (post-fixation scans) narrows the measured canal where the track will be empty once the
@@ -499,6 +548,75 @@ export function canalProfile(seg, id, { to = 40, step = 1, res = 0.25, R = 9 } =
   return { wDir, dDir, cortHU, cortPeak, cancel, sections: out };
 }
 
+/**
+ * Cortex of one cross-section along 72 rays from the bone's centre. Per ray: the cortical peak near the outer surface,
+ * the marrow level inside it and the soft tissue outside; the endosteal edge is where the profile falls to halfway
+ * between marrow and peak going inward, the periosteal edge halfway between peak and soft tissue going outward.
+ * raw: HU image (n x n, res mm/px, centred, half-width R mm); mask: the bone (outer) mask; c0: its centre (mm).
+ * Returns { canal: { w, d, area, c, mid } like the threshold canal, cortex: { thick (median mm), thickW: [ulnar, radial]
+ * -side mean along the wide axis, peak, marrow, rays } } or null when too few rays show a cortex.
+ */
+export function cortexRays(raw, mask, n, res, R, c0, { nRays = 72 } = {}) {
+  const at = (x, y) => { // bilinear, x/y in mm from the image centre
+    const fi = (x + R) / res, fj = (y + R) / res, i = Math.floor(fi), j = Math.floor(fj);
+    if (i < 0 || j < 0 || i >= n - 1 || j >= n - 1) return -1000;
+    const a = fi - i, b = fj - j, q = i + n * j;
+    return (1 - a) * (1 - b) * raw[q] + a * (1 - b) * raw[q + 1] + (1 - a) * b * raw[q + n] + a * b * raw[q + n + 1];
+  };
+  const dr = 0.1, pts = [], thick = [], peaks = [], marrows = [];
+  let good = 0;
+  for (let k = 0; k < nRays; k++) {
+    const th = (2 * Math.PI * k) / nRays, ux = Math.cos(th), uy = Math.sin(th);
+    // the HU profile from the centre outward; the label is not used (a bone the segmentation split or left hollow
+    // still has its cortex in the image): the cortex is the first rise of >= 300 HU above the lowest value so far
+    const m = Math.round(R / dr) + 1, h = new Float32Array(m);
+    for (let q = 0; q < m; q++) h[q] = at(c0[0] + ux * q * dr, c0[1] + uy * q * dr);
+    let lo = Infinity, qa = -1;
+    for (let q = 0; q < m; q++) { if (h[q] < lo) lo = h[q]; if (h[q] >= lo + 300) { qa = q; break; } }
+    if (qa < 0) { if (globalThis.__rayDbg) globalThis.__rayDbg.push({ k, fail: 'no rise' }); pts.push(null); continue; }
+    // the run of cortex: up to where the profile falls back below halfway between its peak and the inside level
+    let qp = qa, hp = h[qa], q = qa;
+    for (; q < m; q++) { if (h[q] > hp) { hp = h[q]; qp = q; } if (h[q] < (hp + lo) / 2 && q > qp) break; }
+    if (q >= m - 1) { if (globalThis.__rayDbg) globalThis.__rayDbg.push({ k, fail: 'no exit' }); pts.push(null); continue; }
+    // marrow: median inside (1 mm short of the rise), else the lowest value; soft tissue: just outside the run
+    const inner = [];
+    for (let r = 0; r <= qa - Math.round(1 / dr); r++) inner.push(h[r]);
+    let hm = lo;
+    if (inner.length >= 5) { inner.sort((a, b) => a - b); hm = inner[inner.length >> 1]; }
+    const outer = [];
+    for (let r = q + Math.round(0.5 / dr); r < Math.min(m, q + Math.round(1.5 / dr)); r++) outer.push(h[r]);
+    outer.sort((a, b) => a - b);
+    const hs = outer.length ? outer[outer.length >> 1] : lo;
+    if (globalThis.__rayDbg) globalThis.__rayDbg.push({ k, qa: +(qa * dr).toFixed(1), qp: +(qp * dr).toFixed(1), q: +(q * dr).toFixed(1), hp: Math.round(hp), hm: Math.round(hm), hs: Math.round(hs) });
+    if (!(hp - hm > 150 && hp - hs > 300)) { pts.push(null); continue; } // no clear cortex on this ray
+    const te = (hm + hp) / 2, tp = (hp + hs) / 2;
+    let re = 0;
+    for (let r = qp; r > 0; r--) if (h[r - 1] < te) { re = (r - 1 + (te - h[r - 1]) / (h[r] - h[r - 1])) * dr; break; }
+    let rp = q * dr;
+    for (let r = qp; r < m - 1; r++) if (h[r + 1] < tp) { rp = (r + (h[r] - tp) / (h[r] - h[r + 1])) * dr; break; }
+    good++;
+    pts.push([c0[0] + ux * re, c0[1] + uy * re]);
+    thick.push({ ux, t: rp - re });
+    peaks.push(hp); marrows.push(hm);
+  }
+  if (good < 0.7 * nRays) return null;
+  // canal: the polygon of endosteal points (rays without a cortex take the mean of their neighbours' radii)
+  const P = pts.map((p, k) => p || (() => { const a = pts[(k + nRays - 1) % nRays], b = pts[(k + 1) % nRays]; return a && b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : null; })()).filter(Boolean);
+  let area = 0, cx = 0, cy = 0;
+  for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length], cr = a[0] * b[1] - b[0] * a[1]; area += cr; cx += (a[0] + b[0]) * cr; cy += (a[1] + b[1]) * cr; }
+  area /= 2;
+  const med = (a) => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+  if (Math.abs(area) < 0.5) return { canal: null, cortex: { thick: med(thick.map((x) => x.t)), peak: med(peaks), marrow: med(marrows), rays: good } };
+  cx /= 6 * area; cy /= 6 * area; area = Math.abs(area);
+  const xs = P.map((p) => p[0]), ys = P.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const side = (s) => { const t = thick.filter((x) => s * x.ux > 0.94).map((x) => x.t); return t.length ? t.reduce((a, b) => a + b, 0) / t.length : null; };
+  return {
+    canal: { w: x1 - x0, d: y1 - y0, area, c: [cx, cy], mid: [(x0 + x1) / 2, (y0 + y1) / 2], rays: true },
+    cortex: { thick: med(thick.map((x) => x.t)), thickW: [side(-1), side(1)], peak: med(peaks), marrow: med(marrows), rays: good },
+  };
+}
+
 function anyPerpTo(n) { return Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cross(n, [0, 1, 0]); }
 
 /**
@@ -507,19 +625,46 @@ function anyPerpTo(n) { return Math.abs(n[0]) < 0.9 ? cross(n, [1, 0, 0]) : cros
  * are judged against the solid bone.
  */
 /** Bounding boxes of all labels in one pass: Map label -> [x0,y0,z0,x1,y1,z1]. Cached on the seg object. */
+const BOXES = new WeakMap();
+/** Bounding boxes [x0,y0,z0,x1,y1,z1] (voxels) of every label of a labels array, cached per array. A box may be set by
+ * whoever makes a labels array (setBoxes) when it is known: a superset of the true box is fine. */
+export function boxesFor(labels, dims) {
+  let m = BOXES.get(labels);
+  if (m) return m;
+  m = scanBoxes(labels, dims);
+  BOXES.set(labels, m);
+  return m;
+}
+export function setBoxes(labels, m) { BOXES.set(labels, m); }
+/** After labels were changed in place (a label grew): forget their boxes. */
+export function invalidateBoxes(labels) { BOXES.delete(labels); }
+/** The box of one label grown by r voxels and clipped to the grid, or null. */
+export function labelBox(labels, dims, label, r = 0) {
+  const b = boxesFor(labels, dims).get(label);
+  if (!b) return null;
+  return [Math.max(0, b[0] - r), Math.max(0, b[1] - r), Math.max(0, b[2] - r), Math.min(dims[0] - 1, b[3] + r), Math.min(dims[1] - 1, b[4] + r), Math.min(dims[2] - 1, b[5] + r)];
+}
 export function labelBoxes(seg) {
   if (seg._boxes && seg._boxesFor === seg.labels) return seg._boxes;
-  const { labels, grid } = seg;
-  const [nx, ny, nz] = grid.dims;
-  const m = new Map();
+  seg._boxes = boxesFor(seg.labels, seg.grid.dims); seg._boxesFor = seg.labels;
+  return seg._boxes;
+}
+function scanBoxes(labels, dims) {
+  const [nx, ny, nz] = dims;
+  let maxL = 0;
+  for (let v = 0; v < labels.length; v++) if (labels[v] > maxL) maxL = labels[v];
+  const B = new Int32Array(6 * (maxL + 1));
+  for (let l = 0; l <= maxL; l++) { B[6 * l] = B[6 * l + 1] = B[6 * l + 2] = 1 << 30; B[6 * l + 3] = B[6 * l + 4] = B[6 * l + 5] = -1; }
   for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
     const l = labels[v];
     if (l <= 0) continue;
-    let b = m.get(l);
-    if (!b) { b = [x, y, z, x, y, z]; m.set(l, b); continue; }
-    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
+    const k = 6 * l;
+    if (x < B[k]) B[k] = x; if (x > B[k + 3]) B[k + 3] = x;
+    if (y < B[k + 1]) B[k + 1] = y; if (y > B[k + 4]) B[k + 4] = y;
+    if (z < B[k + 2]) B[k + 2] = z; if (z > B[k + 5]) B[k + 5] = z;
   }
-  seg._boxes = m; seg._boxesFor = seg.labels;
+  const m = new Map();
+  for (let l = 1; l <= maxL; l++) if (B[6 * l + 3] >= 0) m.set(l, Array.from(B.subarray(6 * l, 6 * l + 6)));
   return m;
 }
 
@@ -534,18 +679,23 @@ export function solidBone(seg, label, { marginVox = 6, closeVox = 3, tubeMm = 0 
   const cx = x1 - x0 + 1, cy = y1 - y0 + 1, cz = z1 - z0 + 1, cp = cx * cy, n = cp * cz;
   let m = new Uint8Array(n);
   for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) m[x + cx * y + cp * z] = labels[x + x0 + nx * (y + y0) + plane * (z + z0)] === label ? 1 : 0;
-  // separable cube dilation / erosion
+  // separable cube dilation / erosion: a running count of set voxels in the window along one axis (outside the crop
+  // counts as unset), so each pass costs the same whatever the radius
   const pass = (src, axis, r, dil) => {
     const out = new Uint8Array(n), st = axis === 0 ? 1 : axis === 1 ? cx : cp, L = [cx, cy, cz][axis];
-    for (let z = 0; z < cz; z++) for (let y = 0; y < cy; y++) for (let x = 0; x < cx; x++) {
-      const v = x + cx * y + cp * z, c = [x, y, z][axis];
-      let res = dil ? 0 : 1;
-      for (let d = -r; d <= r; d++) {
-        const q = c + d;
-        const s = q < 0 || q >= L ? 0 : src[v + d * st];
-        if (dil ? s : !s) { res = dil ? 1 : 0; break; }
+    const [ua, ub] = axis === 0 ? [cy, cz] : axis === 1 ? [cx, cz] : [cx, cy];
+    const [sa, sb] = axis === 0 ? [cx, cp] : axis === 1 ? [1, cp] : [1, cx];
+    const full = 2 * r + 1;
+    for (let b = 0; b < ub; b++) for (let a = 0; a < ua; a++) {
+      const v0 = a * sa + b * sb;
+      let cnt = 0;
+      for (let q = 0; q <= Math.min(r, L - 1); q++) cnt += src[v0 + q * st];
+      for (let c = 0; c < L; c++) {
+        out[v0 + c * st] = dil ? (cnt > 0 ? 1 : 0) : (cnt === full ? 1 : 0);
+        const qa = c + r + 1, qr = c - r;
+        if (qa < L) cnt += src[v0 + qa * st];
+        if (qr >= 0) cnt -= src[v0 + qr * st];
       }
-      out[v] = res;
     }
     return out;
   };

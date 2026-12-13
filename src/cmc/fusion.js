@@ -8,7 +8,7 @@
 //
 // Osteotomy (saved in the plan as plan.fusion): { p: [x,y,z] a point of the proximal cut, n: unit normal pointing
 // distally (toward the M1 head), gap: wafer thickness in mm (the distal cut is gap mm along n; 0 = a single cut) }.
-import { labelPoints } from './anatomy.js';
+import { labelPoints, labelBox, boxesFor, setBoxes } from './anatomy.js';
 import { add, sub, mul, dot, unit, pca3, cross, rotAxis, mvec, RAD } from './vec.js';
 import { indexToWorld, worldToIndex } from '../core/affine.js';
 
@@ -91,23 +91,34 @@ const sd = (o, x) => dot(sub(x, o.p), o.n);
  */
 export function splitFused(labelsIn, grid, block, trapLabel, o) {
   const labels = new Int32Array(labelsIn);
-  const [nx, ny, nz] = grid.dims;
+  const [nx, ny] = grid.dims;
   const gap = Math.max(0, o.gap || 0);
   let wafer = 0, nt = 0, nm = 0;
   const wv = [];
-  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
+  const bb = labelBox(labelsIn, grid.dims, block);
+  if (!bb) return { labels, waferVoxels: 0, wafer: wv, trapVoxels: 0, m1Voxels: 0, box: null };
+  // both pieces lie inside the block's box: the other labels keep theirs
+  const boxes = new Map(boxesFor(labelsIn, grid.dims));
+  const bt = [Infinity, Infinity, Infinity, -1, -1, -1], bm = [Infinity, Infinity, Infinity, -1, -1, -1];
+  const grow = (q, x, y, z) => { if (x < q[0]) q[0] = x; if (y < q[1]) q[1] = y; if (z < q[2]) q[2] = z; if (x > q[3]) q[3] = x; if (y > q[4]) q[4] = y; if (z > q[5]) q[5] = z; };
+  for (let z = bb[2]; z <= bb[5]; z++) for (let y = bb[1]; y <= bb[4]; y++) for (let x = bb[0], v = bb[0] + nx * (y + ny * z); x <= bb[3]; x++, v++) {
     if (labels[v] !== block) continue;
     const s = sd(o, indexToWorld(grid, x, y, z));
-    if (s < 0) { labels[v] = trapLabel; nt++; } else if (s < gap) { labels[v] = 0; wafer++; wv.push(v); } else nm++;
+    if (s < 0) { labels[v] = trapLabel; nt++; grow(bt, x, y, z); } else if (s < gap) { labels[v] = 0; wafer++; wv.push(v); } else { nm++; grow(bm, x, y, z); }
   }
-  return { labels, waferVoxels: wafer, wafer: wv, trapVoxels: nt, m1Voxels: nm };
+  if (nt) boxes.set(trapLabel, bt); else boxes.delete(trapLabel);
+  if (nm) boxes.set(block, bm); else boxes.delete(block);
+  setBoxes(labels, boxes);
+  return { labels, waferVoxels: wafer, wafer: wv, trapVoxels: nt, m1Voxels: nm, box: bb };
 }
 
 /** Points of `label` within `mm` of the plane through p with normal n (a cut face). */
 export function cutFace(labels, grid, label, p, n, mm = 1.0) {
   const out = [];
-  const [nx, ny, nz] = grid.dims;
-  for (let z = 0, v = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
+  const [nx, ny] = grid.dims;
+  const bb = labelBox(labels, grid.dims, label);
+  if (!bb) return out;
+  for (let z = bb[2]; z <= bb[5]; z++) for (let y = bb[1]; y <= bb[4]; y++) for (let x = bb[0], v = bb[0] + nx * (y + ny * z); x <= bb[3]; x++, v++) {
     if (labels[v] !== label) continue;
     const q = indexToWorld(grid, x, y, z);
     if (Math.abs(dot(sub(q, p), n)) <= mm) out.push(q);

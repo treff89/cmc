@@ -16,7 +16,7 @@ import charlsWasm from '@cornerstonejs/codec-charls/decodewasm';
 import openjpegWasm from '@cornerstonejs/codec-openjpeg/decodewasm';
 import { segmentHand, boneStats } from '../cmc/segment.js';
 import { blockFrame, defaultOsteotomy, splitFused, osteotomyFaces, metalNear, fusedBlockByMetal, tiltToPast, FUSION_RULES } from '../cmc/fusion.js';
-import { identifyBones, articularAnatomy, canalProfile, labelPoints, solidBone } from '../cmc/anatomy.js';
+import { identifyBones, articularAnatomy, canalProfile, labelPoints, solidBone, boneContacts } from '../cmc/anatomy.js';
 import { planContext, autoPlan, evaluatePlan } from '../cmc/plan.js';
 import { SYSTEMS } from '../cmc/implants.js';
 import { ctArch } from '../cmc/length.js';
@@ -24,6 +24,7 @@ import { boneMesh } from '../cmc/mesh.js';
 import { buildObstacles, movingBody, romSweep, kinContext, sweptTrim, poseContacts } from '../cmc/kinematics.js';
 import { drr } from '../cmc/drr.js';
 import { planSections, cortexExits } from '../cmc/sections.js';
+import { boneQuality } from '../cmc/bonequality.js';
 import { apPose, AP_DEFAULTS } from '../cmc/apview.js';
 import { focusVolume } from '../core/focus.js';
 import { findROI } from '../core/resample.js';
@@ -121,6 +122,7 @@ async function reidentify(ids) {
   S.seg.labels = S.seg.labelsOrig.slice();
   S.seg.bones = S.seg.bonesOrig.slice();
   delete S.seg._boxes;
+  S.boneQuality = undefined; // bones re-identified
   if (S.fusion) S.fusion = { ...S.fusion, block: ids.m1 || S.fusion.block, ost: ids.m1 && ids.m1 !== S.fusion.block ? null : S.fusion.ost };
   await identifyAndPlan(ids, 0);
 }
@@ -153,12 +155,20 @@ async function fusionPlan(ids, p0, keep = null) {
   const def = defaultOsteotomy(frame);
   const trapLabel = seg.bonesOrig.reduce((m, b) => Math.max(m, b.label), 0) + 1;
   const minVox = 30 / seg.grid.voxel ** 3;
+  // a re-cut changes only the block's two pieces: stats, contacts and boxes of every other bone are kept from the
+  // segmentation, and only the block's box is scanned (a few seconds instead of ~25 s on a large hand scan)
+  const gapV = Math.max(2, Math.round(1.2 / seg.grid.voxel));
+  if (!S.contactsOrig) S.contactsOrig = boneContacts(seg.labelsOrig, seg.grid.dims, gapV);
+  const changed = new Set([block, trapLabel]);
   const cutAt = (o) => {
     const sp = splitFused(seg.labelsOrig, seg.grid, block, trapLabel, o);
     seg.labels = sp.labels;
     delete seg._boxes;
-    seg.bones = boneStats(seg.labels, trapLabel, seg.grid, seg.S, minVox);
-    return { sp, id: identifyBones(seg, { m1Label: block, trapLabel, fusion: true }) };
+    const d = seg.grid.dims, bb = sp.box;
+    const grown = bb && [Math.max(0, bb[0] - gapV), Math.max(0, bb[1] - gapV), Math.max(0, bb[2] - gapV), Math.min(d[0] - 1, bb[3] + gapV), Math.min(d[1] - 1, bb[4] + gapV), Math.min(d[2] - 1, bb[5] + gapV)];
+    const pieces = bb ? boneStats(seg.labels, trapLabel, seg.grid, seg.S, minVox, { box: bb, only: changed }) : [];
+    seg.bones = [...seg.bonesOrig.filter((b) => !changed.has(b.label)), ...pieces].sort((a, b) => b.volumeMm3 - a.volumeMm3);
+    return { sp, id: identifyBones(seg, { m1Label: block, trapLabel, fusion: true, contactsBase: grown ? { list: S.contactsOrig, changed, box: grown } : null }) };
   };
   let ost = keep && keep.ost ? keep.ost : (S.fusion && S.fusion.block === block && S.fusion.ost) || null;
   if (!ost && !keep && S.opts && S.opts.ost) { ost = S.opts.ost; S.opts.ost = null; } // from a saved plan (once)
@@ -198,7 +208,7 @@ async function fusionPlan(ids, p0, keep = null) {
   const { arch, image } = apView(AP_DEFAULTS);
   const meshes = await allMeshes(seg, id, p0 + 0.08, keep ? new Set([block, trapLabel]) : null);
   const wafer = waferMesh();
-  const hw = hardwareMesh();
+  const hw = keep ? null : hardwareMesh(); // the hardware does not move: the page keeps the mesh it has
   const transfer = [...meshes.transfer];
   for (const m of [wafer, hw]) if (m) transfer.push(m.positions.buffer, m.indices.buffer);
   if (image) transfer.push(image.gray.buffer);
@@ -209,7 +219,7 @@ async function fusionPlan(ids, p0, keep = null) {
       ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
       plan, arch: archPayload(arch), drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
-      fusion: fusionSummary(), waferMesh: wafer, hardwareMesh: hw, metal: metalSummary(),
+      fusion: fusionSummary(), waferMesh: wafer, hardwareMesh: hw, metal: metalSummary(), boneQuality: boneQualityOnce(seg, id),
     },
   }, transfer);
 }
@@ -263,10 +273,21 @@ function hardwareMesh() {
 }
 
 function maskMesh(indices, label) {
-  const g = S.seg.grid, lab = new Int32Array(g.dims[0] * g.dims[1] * g.dims[2]);
-  for (const i of indices) lab[i] = label;
-  const tmp = { labels: lab, grid: g };
-  const m = boneMesh(tmp, label, {}, { stride: 1, smooth: 3, closeVox: 0 });
+  // mesh the voxels on a grid cropped to their box (+2 voxels), not a whole-scan label array
+  const g = S.seg.grid, [nx, ny, nz] = g.dims, plane = nx * ny;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
+  for (const i of indices) {
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / plane) | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); z0 = Math.max(0, z0 - 2);
+  x1 = Math.min(nx - 1, x1 + 2); y1 = Math.min(ny - 1, y1 + 2); z1 = Math.min(nz - 1, z1 + 2);
+  const cx = x1 - x0 + 1, cy = y1 - y0 + 1, cz = z1 - z0 + 1;
+  const lab = new Int32Array(cx * cy * cz);
+  for (const i of indices) { const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / plane) | 0; lab[x - x0 + cx * (y - y0 + cy * (z - z0))] = label; }
+  const grid = { ...g, dims: [cx, cy, cz], origin: indexToWorld(g, x0, y0, z0), hu: null };
+  const m = boneMesh({ labels: lab, grid }, label, {}, { stride: 1, smooth: 3, closeVox: 0 });
   return m ? { ...m, label } : null;
 }
 
@@ -306,7 +327,7 @@ async function identifyAndPlan(ids, p0) {
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
       plan, arch: archPayload(arch),
       drr: image, voxel: seg.grid.voxel, series: S.info ? { label: S.info.label, age: S.info.age, sex: S.info.sex } : null,
-      metal: metalSummary(), fusionHint: fusionHint(seg, id),
+      metal: metalSummary(), fusionHint: fusionHint(seg, id), boneQuality: boneQualityOnce(seg, id),
     },
   }, transfer);
 }
@@ -316,6 +337,12 @@ async function identifyAndPlan(ids, p0) {
  * metal when the bones could not be identified, suggests a previous arthrodesis or fixation: the page offers to plan
  * a takedown. Returns { mm3 } of metal near the base, or null.
  */
+/** Bone quality screen (capitate HU, 2MCP): once per analysis; a re-cut osteotomy does not change it. */
+function boneQualityOnce(seg, id) {
+  if (S.boneQuality === undefined) { try { S.boneQuality = boneQuality(seg, id); } catch { S.boneQuality = null; } }
+  return S.boneQuality;
+}
+
 function fusionHint(seg, id) {
   const core = seg.metalCore;
   if (!core) return null;

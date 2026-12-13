@@ -23,14 +23,16 @@ import { add, sub, mul, dot, cross, unit, len, perpTo, angle, rotAxis, mvec, RAD
 
 export const PLAN_RULES = {
   neckLossMm: 0.8, // head centre sits this much short of the nominal neck length (measured on 2 post-op radiograph sets)
-  stemFillMax: 0.94, // largest stem filling at most this fraction of the canal (width and depth) at every level; calibrated on 2 cases: size 0 (fill 0.91) and XS (its size 0 would fill 0.97)
+  stemFillMax: 0.91, // largest stem filling at most this fraction of the canal (width and depth) at every level. Calibrated on 2 cases with the ray-measured canal: size 0 fills 0.87 (implanted) vs its size 1 0.95; XS implanted vs its size 0 0.94. (0.94 with the older threshold canal.)
   cupLevelPct: 0.3, // reference rim level: this percentile of the distal articular surface heights ("flush with the worn area")
   maxRUdeg: 20, // Brauns 2019: radial/ulnar inclination beyond 20° destabilises
   lengthenWarnMm: 2, // lengthening beyond this (or beyond the arch deficit + this) is flagged (Decroix: de Quervain)
   m1CutBeyondFacetMm: 2.0, // default M1 resection: this far distal to the centre of the M1 base articular surface
   m1CutBeyondOsteotomyMm: 0.5, // fusion takedown: the M1 face is already a saw cut; only square it to the M1 axis
-  cupAimPerDeg: 0.5, // score per degree away from the aim (vs 3 per % of cup outside the bone, 1 per % thin wall)
-  cupPastWeight: 0.8, // cup aim: 80% the PAST normal, 20% the distal-surface normal (surgeon: cup close to parallel with the PAST)
+  cupAimPerDeg: 1.5, // score per degree away from the aim (vs 3 per % of cup outside the bone, 1 per % thin wall): bone cover is
+  // found by moving the cup (radially / less deep, Van Royen 2025), not by tilting it off the PAST
+  cupPastWeight: 1.0, // cup aim: the PAST normal (cup parallel to the PAST: Brauns 2019, Knappe 2024, Athlani 2026); the
+  // distal-surface normal is used only when the PAST is not found
   cupProudMm: { conical: 1.0, spherical: 0.5, hemispherical: 0.5 }, // default height of the cup rim above the trapezial cut (surgeon's habit)
 };
 
@@ -97,7 +99,9 @@ export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {})
 export function optimiseCup(ctx, sys, cupId) {
   const cup = cupOf(sys, cupId);
   const aD = ctx.art.dast ? unit(ctx.art.dast.n) : ctx.nRef;
-  const brauns = ctx.pastFound && angle(aD, ctx.nRef) < 45;
+  // aim at the PAST whenever it was found. (It used to need the distal face within 45° of the PAST; after a fusion
+  // takedown that face is the saw cut, often 50-60° off, and the cup then followed the cut instead of the PAST.)
+  const brauns = ctx.pastFound;
   // aim: the cup face close to parallel with the scaphotrapezial surface (PAST) when it was found, pulled a little
   // toward the distal surface normal; bone cover decides how far it may lean
   const w = brauns ? PLAN_RULES.cupPastWeight : 0;
