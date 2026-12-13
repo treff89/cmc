@@ -166,6 +166,8 @@ export function identifyBones(seg, opts = {}) {
   }
   // metacarpal candidates: long, 30-80 mm, not too wide (forearm bones are wider and longer), one end on a compact bone
   const cands = [];
+  // a bone cut by the edge of the scan (or of the thumb crop) may be a phalanx base, not a carpal
+  const atEdge = (l) => { const x = labelBox(labels, grid.dims, l, 0); return !!x && (x[0] <= 0 || x[1] <= 0 || x[2] <= 0 || x[3] >= grid.dims[0] - 1 || x[4] >= grid.dims[1] - 1 || x[5] >= grid.dims[2] - 1); };
   for (const b of bones) {
     if (!b.long) continue;
     const L = b.extents[0];
@@ -178,7 +180,7 @@ export function identifyBones(seg, opts = {}) {
       const o = byLabel.get(p.other);
       if (!o) continue;
       const e = dist(p.at, ends[0]) < dist(p.at, ends[1]) ? 0 : 1;
-      if (o.compact) { compactEnds[e] += p.n; if (p.n > carpalN) { carpalN = p.n; carpalEnd = e; } } else if (o.long) longEnds[e] += p.n;
+      if (o.compact && !(o.volumeMm3 < 1500 && atEdge(o.label))) { compactEnds[e] += p.n; if (p.n > carpalN) { carpalN = p.n; carpalEnd = e; } } else if (o.long) longEnds[e] += p.n;
     }
     if (carpalEnd < 0) continue;
     // a metacarpal head meets a phalanx (or nothing, if the scan stops); carpal bones have carpals all round

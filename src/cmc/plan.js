@@ -253,6 +253,8 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   res.cupInc = { ru: inc.ru, dp: inc.dp, ref: ctx.pastFound ? 'PAST' : 'DAST' };
   if (ctx.pastFound) {
     if (inc.dp > 5) warnings.push(`Cup inclined ${inc.dp.toFixed(0)}° dorsally relative to the proximal articular surface of the trapezium: dorsal inclination raises the risk of dislocation in flexion and opposition (Brauns 2019).`);
+    const off = Math.hypot(inc.ru, inc.dp);
+    if (off > 5 && Math.abs(inc.ru) <= PLAN_RULES.maxRUdeg && inc.dp <= 5) notes.push(`Cup ${off.toFixed(0)}° from parallel with the PAST (${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radial' : 'ulnar'}${Math.abs(inc.dp) >= 1 ? `, ${Math.abs(inc.dp).toFixed(0)}° ${inc.dp > 0 ? 'dorsal' : 'palmar'}` : ''}) to stay in bone${ctx.fusion ? '; turning osteotomy 1 further toward the PAST lets it sit parallel' : ''}.`);
     if (Math.abs(inc.ru) > PLAN_RULES.maxRUdeg) warnings.push(`Cup inclined ${Math.abs(inc.ru).toFixed(0)}° ${inc.ru > 0 ? 'radially' : 'ulnarly'} relative to the proximal articular surface (more than 20°: less stable, Brauns 2019).`);
   }
   if (art.dast) {

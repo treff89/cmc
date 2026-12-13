@@ -108,7 +108,9 @@ Three de-identified cases with known TOUCH implants (not distributed). Cases 1 a
 | 1 | C9 cup, stem 0, S 15° neck | C9, stem 0, S 15° |
 | 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, S 15° (M = +2 mm, i.e. lengthening ~3 mm; the arch suggests a pre-op shortening) |
 | 3 | C9 cup (measured), stem 4 | X-ray mode on the pre-op AP: stem 3–4, depending on the canal reading |
-| 4 | CMC1 fusion (plate and screws), takedown planned | C9 cup 4° from the PAST, stem XS, 7.6 mm M1 squaring cut, −0.6 mm net length vs the fused thumb, no warnings |
+| 4 | CMC1 fusion (plate and screws), takedown planned | C9 cup, stem XS, 7.4 mm M1 squaring cut, −0.7 mm net length vs the fused thumb; cup parallel to the PAST after the default cut (18° radial if the cut is moved 4 mm distally, with a note to turn the cut); old screw tracks under 56% of the cup bed (graft warning) |
+
+Public data (synthetic CT voxelised from the Brown University carpal surface meshes, CC BY-NC 4.0, 20 wrists; true bone labels, PAST taken from the mesh contact with the scaphoid): the PAST the planner finds is 2.3° from the true one on average (0.4–7.3°). The cup is parallel to it in 18 of 20 wrists and tilted 6° and 12° in two, to stay in bone; on average 2.0% of the cup surface lies outside the trapezium. Gout hand dual-energy CT (Zenodo 14283402, CC BY 4.0), one patient, both hands cropped at the thumb base like the app's thumb picker: the bones are found on both sides (fixed: a phalanx cut by the crop edge had made the thumb metacarpal look like a carpal bone). One thumb metacarpal measures 62 mm, so the length check asks the surgeon to confirm it. On the other hand the cup sits parallel to the PAST with full cover, and the bone screen is normal (capitate 425 HU).
 
 M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by eye: case 1 +7.5 mm vs +6.0 to +7.6 mm; case 2 +2.2 mm vs +0.5 to +1.9 mm. In the CT scan position the automatic arch hit its ±8 mm search limit on case 1.
 
