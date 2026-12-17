@@ -114,10 +114,10 @@ export class Image2D {
   }
 
   up() {
-    const placed = this.drag && this.drag === this.active;
+    const key = this.drag, placed = !!key && key === this.active;
     this.pan = null; this.drag = null;
     if (placed) this.advance();
-    this.changed(true);
+    this.changed(true, key, placed);
   }
 
   /** Move to the next landmark that has not been placed. */
@@ -126,9 +126,10 @@ export class Image2D {
     this.active = next ? next.key : null;
   }
 
-  changed(final) {
+  /** final: pointer released; key: the landmark placed or dragged (if any); placed: it was placed by a click. */
+  changed(final, key = null, placed = false) {
     this.draw();
-    if (this.onChange) this.onChange(final);
+    if (this.onChange) this.onChange(final, key, placed);
   }
 
   draw() {

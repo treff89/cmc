@@ -7,6 +7,7 @@ import { PdfDoc } from './pdf.js';
 import { SYSTEMS, SOURCES, val, neckOf } from '../cmc/implants.js';
 import { poseRotation, ROM_DEFAULTS } from '../cmc/kinematics.js';
 import { XR_LANDMARKS, xrPlan, xrDefaults, XR_FILL_MAX } from '../cmc/xrayplan.js';
+import { prepImage, xrAssist, XR_AUTO_KEYS } from '../cmc/xrauto.js';
 import { drrPixel } from '../cmc/drr.js';
 import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
@@ -992,18 +993,46 @@ function startXray(img) {
   for (const b of document.querySelectorAll('.vbtn')) b.hidden = b.dataset.view !== 'xray';
   setView('xray');
   img2d.setImage(img);
-  const calOpt = !!st.xr.mmPerPx; // without pixel spacing the calibration points come first and are required
-  img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: calOpt }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: calOpt }, ...XR_LANDMARKS];
+  // calibration points are optional: an image without pixel spacing can also be scaled from the M2 length
+  img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: true }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: true }, ...XR_LANDMARKS];
   img2d.points = st.xr.pts;
   img2d.advance();
   img2d.overlay = drawXrOverlay;
-  img2d.onChange = () => renderPanel();
+  img2d.onChange = (final, key, placed) => { if (final && key) xrAfterEdit(key, placed); renderPanel(); };
   renderPanel();
+}
+
+// Landmark assistant: once both M1 points are down, the canal, DAST and STT points are found along the M1 axis.
+// Points the user placed or moved by hand are kept; the others follow when an M1 point is moved.
+let xrPrep = null;
+const M1_ASSIST_LEN_MM = 45;
+const M2_LEN_MM = 66; // mean adult second metacarpal length, for an anatomical scale estimate // assumed M1 length, used only to size the search when the image is not calibrated
+function xrAfterEdit(key, placed) {
+  const x = st.xr;
+  if (x.fromCT) return;
+  x.manual = x.manual || [];
+  if (XR_AUTO_KEYS.includes(key)) { if (!x.manual.includes(key)) x.manual.push(key); x.auto = (x.auto || []).filter((k) => k !== key); return; }
+  if ((key === 'm1head' || key === 'm1base') && x.pts.m1head && x.pts.m1base) runXrAssist({ snap: placed });
+}
+
+function runXrAssist({ snap = false, reset = false } = {}) {
+  const x = st.xr, p = x.pts;
+  if (!p.m1head || !p.m1base) { toast('Place the M1 head and base first.', 'bad'); return; }
+  if (reset) x.manual = [];
+  try {
+    if (!xrPrep || xrPrep.img !== x.img) xrPrep = { img: x.img, ...prepImage(x.img) };
+    const mm = x.mmPerPx || M1_ASSIST_LEN_MM / Math.max(1, Math.hypot(p.m1head[0] - p.m1base[0], p.m1head[1] - p.m1base[1]));
+    const r = xrAssist(xrPrep.f, p, mm, { snap, keep: new Set(x.manual || []), inverted: x.inverted ?? null });
+    Object.assign(p, r.pts);
+    x.auto = Object.keys(r.pts).filter((k) => XR_AUTO_KEYS.includes(k));
+    x.assist = { warnings: r.warnings, info: r.info };
+    img2d.advance(); img2d.draw();
+  } catch (e) { x.assist = { warnings: [`Automatic landmarks failed (${e.message}): place them by hand.`], info: null }; }
 }
 
 function xrResult() {
   const x = st.xr;
-  if (x.calib && x.pts.cal1 && x.pts.cal2) { const dpx = Math.hypot(x.pts.cal1[0] - x.pts.cal2[0], x.pts.cal1[1] - x.pts.cal2[1]); if (dpx > 5) x.mmPerPx = x.calib / dpx; }
+  if (x.calib && x.pts.cal1 && x.pts.cal2) { const dpx = Math.hypot(x.pts.cal1[0] - x.pts.cal2[0], x.pts.cal1[1] - x.pts.cal2[1]); if (dpx > 5) { x.mmPerPx = x.calib / dpx; x.scaleEst = null; } }
   return xrPlan(x.pts, x.mmPerPx, x.settings);
 }
 
@@ -1033,11 +1062,21 @@ function renderXrayPanel(P) {
     el('p', { class: 'small' }, x.mmPerPx ? `${x.mmPerPx.toFixed(4)} mm per pixel ${x.calib ? '(from your known length)' : x.img.spacingKind === 'imager' ? `(detector spacing ÷ magnification ${x.settings.magnification})` : x.img.spacingKind === 'pixel' ? '(DICOM pixel spacing)' : ''}` : 'Not calibrated: place the two calibration points on an object of known size (marker ball, ruler) and enter its length.'),
     el('div', { class: 'grid2' },
       field('Known length (mm)', num(x.calib || 0, 0.5, (v) => upd(() => { x.calib = v > 0 ? v : null; }))),
-      x.img.spacingKind === 'imager' ? field('Magnification', num(x.settings.magnification, 0.01, (v) => upd(() => { x.settings.magnification = v; x.mmPerPx = x.img.mmPerPx / v; }))) : el('span')));
+      x.img.spacingKind === 'imager' ? field('Magnification', num(x.settings.magnification, 0.01, (v) => upd(() => { x.settings.magnification = v; x.mmPerPx = x.img.mmPerPx / v; }))) : el('span')),
+    !x.img.mmPerPx && !x.calib ? el('div', { class: 'assist' },
+      el('p', { class: 'small muted' }, 'No ruler or marker? Estimate the scale from the second metacarpal (place M2 base and head): an adult M2 is about 66 mm long (SD ≈ 4 mm), so the estimate is within about ±7%. A post-operative film can instead be calibrated on the cup rim with the known cup diameter.'),
+      el('button', { class: 'btn small', disabled: !(x.pts.m2base && x.pts.m2head), onclick: () => upd(() => { const d = Math.hypot(x.pts.m2head[0] - x.pts.m2base[0], x.pts.m2head[1] - x.pts.m2base[1]); if (d > 5) { x.mmPerPx = M2_LEN_MM / d; x.scaleEst = 'm2'; } }) }, `Estimate from M2 (${M2_LEN_MM} mm)`),
+      x.scaleEst === 'm2' ? el('div', { class: 'w warn' }, `Scale estimated from an assumed M2 length of ${M2_LEN_MM} mm: sizes and lengths are approximate (±7%).`) : null) : null);
   P.append(calib);
   // landmarks
-  const steps = el('div', { class: 'steps' }, img2d.defs.map((d) => el('button', { class: `${x.pts[d.key] ? 'done' : ''} ${img2d.active === d.key ? 'on' : ''}`, onclick: () => { img2d.active = d.key; img2d.draw(); renderPanel(); } }, `${d.label}${d.optional ? ' (optional)' : ''}`)));
-  P.append(el('div', { class: 'card' }, el('h3', {}, 'Landmarks', el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => { for (const k of Object.keys(x.pts)) delete x.pts[k]; img2d.advance(); img2d.draw(); renderPanel(); } }, 'Clear')), el('p', { class: 'small muted' }, img2d.active ? `Click: ${img2d.defs.find((d) => d.key === img2d.active).label}` : 'All required landmarks placed. Click a step to re-place it, or drag points.'), steps));
+  const steps = el('div', { class: 'steps' }, img2d.defs.map((d) => el('button', { class: `${x.pts[d.key] ? 'done' : ''} ${img2d.active === d.key ? 'on' : ''}`, onclick: () => { img2d.active = d.key; img2d.draw(); renderPanel(); } }, `${d.label}${d.optional ? ' (optional)' : ''}${(x.auto || []).includes(d.key) ? ' · auto' : ''}`)));
+  const asst = !x.fromCT && x.pts.m1head && x.pts.m1base ? el('div', { class: 'assist' },
+    el('div', { class: 'row' },
+      el('button', { class: 'btn small', onclick: () => { runXrAssist({ reset: true }); renderPanel(); } }, 'Re-place canal, DAST, STT from M1'),
+      el('label', { class: 'small' }, el('input', { type: 'checkbox', checked: !!(x.assist && x.assist.info && x.assist.info.inverted), onchange: (e) => { x.inverted = e.target.checked; runXrAssist(); renderPanel(); } }), ' bone is dark (inverted image)')),
+    x.assist && x.assist.warnings.length ? el('div', { class: 'warnings' }, x.assist.warnings.map((w) => el('div', { class: 'w warn' }, w))) : null,
+    el('p', { class: 'small muted' }, 'Points marked auto were found from the two M1 points: check each one and drag it if needed. A point you move stays where you put it.')) : null;
+  P.append(el('div', { class: 'card' }, el('h3', {}, 'Landmarks', el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => { for (const k of Object.keys(x.pts)) delete x.pts[k]; x.manual = []; x.auto = []; x.assist = null; img2d.advance(); img2d.draw(); renderPanel(); } }, 'Clear')), el('p', { class: 'small muted' }, img2d.active ? `Click: ${img2d.defs.find((d) => d.key === img2d.active).label}` : 'All required landmarks placed. Click a step to re-place it, or drag points.'), asst, steps));
   // implant
   const s = x.settings;
   P.append(el('div', { class: 'card' }, el('h3', {}, 'Implant'),
@@ -1069,13 +1108,14 @@ function renderXrayPanel(P) {
       r.arch && Number.isFinite(r.arch.deficitMm) ? el('button', { class: 'btn small', onclick: () => upd(() => { s.lengthTarget = Math.max(0, Math.round(r.arch.deficitMm * 2) / 2); }) }, 'Use the arch as target') : null,
       el('div', { class: 'warnings' }, r.warnings.map((w) => el('div', { class: 'w bad' }, w)))));
   } else if (r.missing && r.missing.length) P.append(el('div', { class: 'w note' }, `Place: ${r.missing.map((k) => (XR_LANDMARKS.find((d) => d.key === k) || {}).short || k).join(', ')}`));
+  else if (!x.mmPerPx) P.append(el('div', { class: 'w bad' }, 'The image has no pixel size: calibrate it (two points on a known length, or the M2 estimate) to see the plan.'));
 }
 
 // ───────────────────────── save / load / report ─────────────────────────
 $('#btn-json').addEventListener('click', () => {
   const data = { app: 'cmc-planner', v: 1, savedAt: new Date().toISOString(), mode: st.mode };
   if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint(), apView: st.apView, xrPts: st.xr && st.xr.fromCT ? st.xr.pts : undefined, options: { fusion: !!(st.a && st.a.fusion), removeMetal: !!(st.a && st.a.metal && st.a.metal.removed) } });
-  if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib };
+  if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib, scaleEst: st.xr.scaleEst, manual: st.xr.manual, auto: st.xr.auto };
   download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `cmc-plan-${new Date().toISOString().slice(0, 10)}.json`);
 });
 
@@ -1238,6 +1278,6 @@ async function buildReport() {
   for (const s of Object.values(SOURCES)) doc.para(`• ${s}`, { size: 9 });
   return doc.build();
 }
-window.__cmc = { st, worker, buildReport, loadPlanFile, get viewer() { return viewer; } };
+window.__cmc = { st, worker, buildReport, loadPlanFile, get img2d() { return img2d; }, get viewer() { return viewer; } };
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 function jpegOf(canvas) { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.fillStyle = '#151a21'; x.fillRect(0, 0, c.width, c.height); x.drawImage(canvas, 0, 0); return c.toDataURL('image/jpeg', 0.92); }

@@ -47,7 +47,7 @@ export async function decodeXray(u8) {
     gray[i] = g;
     raw16[i] = Math.max(0, Math.min(65535, inv ? 32767 - v[i] : v[i] + 32768));
   }
-  // calibration: ImagerPixelSpacing is at the detector (object magnified ~1.05-1.1 for a hand on the detector);
+  // calibration: ImagerPixelSpacing is at the detector (object magnified ~1.03 for a hand on the detector: see XR_MAGNIFICATION);
   // PixelSpacing may already be calibrated to the object plane
   const ips = nums(ds, 'x00181164'), ps = nums(ds, 'x00280030'), mag = Number(str(ds, 'x00181114'));
   let mmPerPx = null, spacingKind = 'none';

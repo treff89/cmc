@@ -159,3 +159,5 @@ body.app main { height: 100%; min-height: 0; overflow: hidden; }
 .card.hint{border-color:var(--warn, #e0a040)}
 .card.alert{border-color:var(--err);background:color-mix(in srgb, var(--err) 12%, var(--card, #1a1f2b))}
 .card.alert h3{color:var(--err)}
+.assist { display: grid; gap: 6px; margin: 6px 0 8px; }
+.assist .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

@@ -6,8 +6,8 @@ import { SYSTEMS, cupOf, stemOf, neckOf, val, cupProfile, stemSection } from './
 import { PLAN_RULES, cupProudDefault } from './plan.js';
 
 export const XR_LANDMARKS = [
-  { key: 'm1head', label: 'M1 head — centre', short: 'M1 head', color: '#7fb4ff' },
-  { key: 'm1base', label: 'M1 base — centre of the articular surface', short: 'M1 base', color: '#7fb4ff' },
+  { key: 'm1head', label: 'M1 head — distal end, on the MCP joint line', short: 'M1 head', color: '#7fb4ff' },
+  { key: 'm1base', label: 'M1 base — centre of the articular surface (CMC joint line)', short: 'M1 base', color: '#7fb4ff' },
   { key: 'canalR', label: 'M1 canal — one endosteal border at the narrowest point (isthmus)', short: 'canal', color: '#9ad0ff' },
   { key: 'canalU', label: 'M1 canal — the opposite endosteal border, same level', short: 'canal', color: '#9ad0ff' },
   { key: 'dastR', label: 'Trapezium distal surface — radial edge', short: 'DAST', color: '#f0c27a' },
@@ -40,10 +40,19 @@ export function circle3(a, b, c) {
   return { c: [x, y], r: Math.hypot(a[0] - x, a[1] - y) };
 }
 
+/**
+ * Radiographic magnification of the hand on the detector (object-plane mm = detector mm / magnification). Measured on
+ * post-operative films of known 9 mm cups: the rim projects at 9.2-9.5 mm (1.02-1.05); hand-on-detector geometry with
+ * ~100 cm source distance gives ~1.03. Images of a thumb held away from the detector magnify more.
+ */
+export const XR_MAGNIFICATION = 1.03;
+/** M1 resection from the base joint line: about 5 mm (TOUCH technique, the reamer then countersinks 0.5-1 mm). */
+export const XR_CUT_MM = 5;
+
 /** Default settings for a system. */
 export function xrDefaults(system = 'touch') {
   const sys = SYSTEMS[system];
-  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: 6, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, autoStem: true, lengthTarget: 0, magnification: 1.05 };
+  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: XR_CUT_MM, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, autoStem: true, lengthTarget: 0, magnification: XR_MAGNIFICATION };
 }
 
 /**

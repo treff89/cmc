@@ -62,9 +62,24 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
 
 ### From a radiograph only (DICOM, PNG or JPEG)
 
-- Calibrate the image, from DICOM pixel spacing with magnification correction or from two points on a known length.
-- Click the landmarks: M1 head and base, canal walls at the isthmus, both edges of the distal trapezial surface, the STT joint, and optionally M2 and the arch.
+- **Calibrate the image** in one of three ways:
+  - DICOM pixel spacing, with magnification correction. The default magnification is **1.03**: on the post-op films of known 9 mm cups the rim projects at 9.2–9.5 mm (1.02–1.05), which fits a hand lying on the detector. 1.20 would need the thumb about 17 cm above the detector.
+  - Two points on a known length.
+  - For a PNG/JPEG with no marker, an estimate from the M2 length (66 mm assumed, ±7%), flagged as approximate.
+- **Two clicks: the M1 head (MCP joint line) and the M1 base (CMC joint line).** The landmark assistant then does the rest:
+  - It straightens the image along M1 and re-fits the axis to the shaft edges.
+  - It snaps both ends to the joint gaps.
+  - It places the canal walls at the isthmus (the endosteal radius is where each cortical band is brightest).
+  - It tracks the trapezium's distal edge outward from the axis to find both DAST edges, and finds the STT gap along the surface normal.
+  - Points it placed are marked *auto*. A point you move stays put, and the rest follow when an M1 point moves.
+  - It warns when it can't find something: no CMC gap, unclear trapezial edges (it falls back to the M1 base width), no canal, or an implausible M1 length or width.
+  - Inverted images (bone dark) are detected, and a manual toggle covers the misses.
+  - M2 and the arch points stay optional clicks.
 - The tool templates the cup, stem and neck and reports lengthening, stem fill, residual trapezium, the arch deficit and the Ledoux ratio.
+- **Defaults** from the TOUCH technique and post-op series:
+  - M1 resection 5 mm from the base joint line.
+  - Cup centred on the DAST, 2 mm below the surface.
+  - The cup's 0.5–1 mm countersink is in its proud setting.
 
 ### Export
 
@@ -116,7 +131,7 @@ M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by e
 
 ## Testing
 
-- **Unit tests** (`npm test`): implant catalogue and provenance, cup profiles, stem taper, neck geometry, 2D templating arithmetic, angle round-trips, arch deficit, cup cavity distance, and PDF structure (xref offsets).
+- **Unit tests** (`npm test`): X-ray landmark assistant on a synthetic radiograph, implant catalogue and provenance, cup profiles, stem taper, neck geometry, 2D templating arithmetic, angle round-trips, arch deficit, cup cavity distance, and PDF structure (xref offsets).
 - **End-to-end** in headless Chromium:
   - Both reference cases: segmentation, identification, auto plan, motion map, CT-derived radiograph, PDF, plan JSON save and reload.
   - Real pre-op radiographs in X-ray mode: on case 2 the automatic stem was XS, matching the implant used.
@@ -125,6 +140,13 @@ M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by e
   - On the coarse 3.3 mm PET/CT the app falls back to manual bone identification.
   - A deliberately picked first metatarsal is rejected as "unlike a thumb".
 - **Input errors:** non-DICOM files, a truncated DICOM, a 3-slice series, a foreign JSON, a PNG without calibration (two-point calibration), and degenerate landmark placement.
+- **X-ray landmark assistant:**
+  - **Synthetic radiograph** (unit test): a tubular M1 with a canal, joint gaps, a trapezium and a scaphoid. Joints are found within 1.2 mm from clicks 2–3 mm off. All points agree within 1 mm between two different click pairs. Inverted grey scale is detected, and clicks on soft tissue give warnings.
+  - **Real films, two clicks:** the 8 pre-op views of cases 1–3 plus 7 hand figures from open-access papers (PMC).
+  - **Click error:** with ±3 mm on both clicks (10 trials per image), the median shift was 0.3 mm (M1 ends), 0.3 mm (canal), 0.6 mm (DAST) and 0.7 mm (STT). The worst 10% still move 4–11 mm: oblique thumb views and low-resolution journal JPEGs.
+  - **Stem size:** on the pre-op views where the canal was found, the automatic stem was within one size of the implanted stem in 6 of 6 (case 3: stem 4 = implanted; case 1: XS–1 vs 0; case 2: XS–0 vs XS).
+  - **Lateral views:** the canal is not read on the lateral view of case 3, so size the stem on the AP.
+  - **Not handled:** a trapezium already excised (LRTI) gives a meaningless DAST, and fully automatic M1 detection with no clicks is not reliable yet. A classical shaft detector picked the right bone in 0 of 15 labelled films, so it is not used in the app.
 - **Implant geometry check:** a published post-operative case with known sizes (stem 1, M 15° neck, C9 cup; CC BY 4.0) confirmed the stem-1 length to within 1 mm.
 
 ## Large scans
@@ -140,7 +162,7 @@ npm test        # unit tests (node:test)
 npm run build   # dist/ (deployed to GitHub Pages by the workflow)
 ```
 
-- `src/cmc/`: segmentation, anatomy, planning, kinematics, meshing, implant catalogue, 2D templating.
+- `src/cmc/`: segmentation, anatomy, planning, kinematics, meshing, implant catalogue, 2D templating, X-ray landmark assistant (`xrauto.js`, image kit `xrimg.js`).
 - `src/dicom/`: DICOM loader (CT series and radiographs; JPEG/JPEG-LS/JPEG 2000 via WASM codecs).
 - `src/worker/`: the analysis worker.
 - `src/app/`: the user interface (three.js viewer, 2D image editor, impingement map, PDF writer).
