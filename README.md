@@ -114,6 +114,15 @@ See [research/implant-dimensions.md](research/implant-dimensions.md). Each dimen
     - The metal is shown as hardware in the pre-op view. Metal found without the option ticked gives a warning.
     - In case 4 this cut 184 mm³ of halo away and kept 355 mm³ of bone touching the metal.
 
+## Implant survival
+
+The **Implant survival** button in the header (or `#survival`) opens a meta-analysis of survival free of revision for every thumb CMC1 implant with published results: dual-mobility (TOUCH, Moovis, MAÏA DM), uncemented single-mobility and reverse (MAÏA, ARPE, Ivory, Isis, CarpoFit, Roseland, Rubis II, Elektra, Motec, Moje, Ledoux), cemented (de la Caffinière, GUEPAR, SR TMC), hemiarthroplasty and interposition implants. Click implants (up to three) for a scatter of their series: one marker per cohort at its longest follow-up, sized by thumbs, with its earlier Kaplan–Meier points. **Combine studies** draws a pooled line and 95% band per implant.
+
+- **Sources:** PubMed search of 2026-12-19 (1,760 records screened; open-access full text where the abstract lacked figures) and the Norwegian Arthroplasty Register's brand-level report (Krukhaug 2014). No other national register publishes CMC1 survival by implant, so the data lean on publications, with their biases (designer and high-volume centres).
+- **One cohort counts once:** reports of the same group's patients share a cohort key in `tools/survival/studies.py`; only the longest follow-up is pooled and the others are listed, greyed, under it.
+- **Pooling** (`src/survival/meta.js`, tested in `test/survival.test.js`): at each whole year, every series reaching that year contributes its survival there (Kaplan–Meier where published, else the crude proportion unrevised at mean follow-up, linear from 100%). Freeman–Tukey double-arcsine transform, DerSimonian–Laird random effects, I²; the line is non-increasing and drawn only where at least two series reach. Revisions per 100 component-years are pooled on the log scale.
+- **Refresh:** add or edit entries in `tools/survival/studies.py` (fields documented at its top; catalogue and the screened-but-unusable list in `implants.py`), then `python3 -I tools/survival/build.py src/survival/data.json` and `npm test`.
+
 ## Validation so far
 
 Three de-identified cases with known TOUCH implants (not distributed). Cases 1 and 2 have pre-op CT, pre-op radiographs and post-op radiographs. Case 3 has pre-op radiographs, a pre-op wrist MR and post-op radiographs.

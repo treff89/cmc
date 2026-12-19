@@ -1,0 +1,4011 @@
+{
+ "generated": "2026-12-19",
+ "search": {
+  "date": "2026-12-19",
+  "database": "PubMed (MEDLINE), titles/abstracts; open-access full text (PMC) and the Norwegian register paper where the abstract lacked brand or survival figures",
+  "query": "(trapeziometacarpal OR carpometacarpal OR CMC OR TMC OR rhizarthrosis OR basal thumb OR thumb base) AND (arthroplasty OR prosthesis OR replacement OR implant OR dual mobility) AND (thumb OR trapezi* OR rhizarthrosis), plus a search by every implant name",
+  "hits": 1760,
+  "registers": "Norwegian Arthroplasty Register (brand-level survival published in Krukhaug 2014; the annual report gives counts by brand only). No other national register publishes CMC1 survival by implant: the Dutch LROI began registering CMC1 implants recently (178 primaries reported), Sweden, Denmark, Finland, the UK NJR, Australia and New Zealand do not report thumb implants by brand."
+ },
+ "groups": [
+  {
+   "id": "dm",
+   "label": "Dual-mobility total prostheses"
+  },
+  {
+   "id": "sm",
+   "label": "Uncemented single-mobility (and reverse) total prostheses"
+  },
+  {
+   "id": "cem",
+   "label": "Cemented total prostheses"
+  },
+  {
+   "id": "hemi",
+   "label": "Hemiarthroplasty"
+  },
+  {
+   "id": "spacer",
+   "label": "Interposition implants and spacers"
+  }
+ ],
+ "implants": [
+  {
+   "id": "touch",
+   "name": "TOUCH",
+   "maker": "KeriMedical",
+   "group": "dm",
+   "planner": true,
+   "k": 9
+  },
+  {
+   "id": "moovis",
+   "name": "Moovis",
+   "maker": "Stryker",
+   "group": "dm",
+   "k": 4
+  },
+  {
+   "id": "maia-dm",
+   "name": "MAÏA dual mobility",
+   "maker": "Lépine",
+   "group": "dm",
+   "planner": true,
+   "k": 1
+  },
+  {
+   "id": "elis",
+   "name": "ELiS",
+   "maker": "Beznoska",
+   "group": "dm",
+   "planner": true,
+   "none": "No survival series of its own: the only report (Jurča 2025, 27 ELiS among 136 prostheses) gives revisions for all implants together.",
+   "k": 0
+  },
+  {
+   "id": "maia",
+   "name": "MAÏA",
+   "maker": "Lépine",
+   "group": "sm",
+   "planner": true,
+   "k": 9
+  },
+  {
+   "id": "arpe",
+   "name": "ARPE",
+   "maker": "Zimmer Biomet",
+   "group": "sm",
+   "k": 11
+  },
+  {
+   "id": "ivory",
+   "name": "Ivory",
+   "maker": "Stryker (Memometal)",
+   "group": "sm",
+   "k": 7
+  },
+  {
+   "id": "isis",
+   "name": "Isis",
+   "maker": "Evolutis",
+   "group": "sm",
+   "k": 3
+  },
+  {
+   "id": "carpofit",
+   "name": "CarpoFit",
+   "maker": "Implantcast",
+   "group": "sm",
+   "k": 1
+  },
+  {
+   "id": "roseland",
+   "name": "Roseland",
+   "maker": "Tornier / DePuy",
+   "group": "sm",
+   "k": 2
+  },
+  {
+   "id": "rubis",
+   "name": "Rubis II (reverse)",
+   "maker": "DLP / Tornier",
+   "group": "sm",
+   "k": 1
+  },
+  {
+   "id": "elektra",
+   "name": "Elektra",
+   "maker": "SBI / Fixano",
+   "group": "sm",
+   "note": "metal-on-metal",
+   "k": 7
+  },
+  {
+   "id": "motec",
+   "name": "Motec",
+   "maker": "Swemac",
+   "group": "sm",
+   "note": "metal-on-metal screw cup, later cemented PE cup",
+   "k": 3
+  },
+  {
+   "id": "moje",
+   "name": "Moje Acamo",
+   "maker": "Moje",
+   "group": "sm",
+   "note": "ceramic",
+   "k": 3
+  },
+  {
+   "id": "ledoux",
+   "name": "Ledoux",
+   "maker": "—",
+   "group": "sm",
+   "note": "historical, constrained",
+   "k": 1
+  },
+  {
+   "id": "caffiniere",
+   "name": "de la Caffinière",
+   "maker": "Benoist Girard / Stryker",
+   "group": "cem",
+   "k": 7
+  },
+  {
+   "id": "guepar",
+   "name": "GUEPAR / GUEPAR II",
+   "maker": "Dedienne / Medin",
+   "group": "cem",
+   "k": 3
+  },
+  {
+   "id": "srtmc",
+   "name": "SR TMC (Avanta)",
+   "maker": "Avanta / SBI",
+   "group": "cem",
+   "note": "cemented surface replacement",
+   "k": 5
+  },
+  {
+   "id": "biopro",
+   "name": "BioPro hemiarthroplasty",
+   "maker": "BioPro",
+   "group": "hemi",
+   "k": 3
+  },
+  {
+   "id": "pyrohemi",
+   "name": "Pyrocarbon stemmed hemiarthroplasty",
+   "maker": "Ascension / Integra",
+   "group": "hemi",
+   "k": 1
+  },
+  {
+   "id": "swansonti",
+   "name": "Swanson titanium basal thumb",
+   "maker": "Wright Medical",
+   "group": "hemi",
+   "k": 3
+  },
+  {
+   "id": "pyrocardan",
+   "name": "Pyrocardan",
+   "maker": "Wright / Stryker",
+   "group": "spacer",
+   "note": "trapezium-sparing pyrocarbon interposition",
+   "k": 8
+  },
+  {
+   "id": "pyrodisk",
+   "name": "PyroDisk",
+   "maker": "Integra",
+   "group": "spacer",
+   "note": "pyrocarbon disc after partial trapeziectomy",
+   "k": 6
+  },
+  {
+   "id": "pi2",
+   "name": "Pi2",
+   "maker": "Tornier",
+   "group": "spacer",
+   "note": "pyrocarbon spacer after trapeziectomy",
+   "k": 3
+  },
+  {
+   "id": "silicone",
+   "name": "Silicone trapezium (Swanson)",
+   "maker": "Wright Medical",
+   "group": "spacer",
+   "k": 5
+  },
+  {
+   "id": "artelon",
+   "name": "Artelon spacer",
+   "maker": "Artimplant / SBI",
+   "group": "spacer",
+   "note": "degradable polyurethaneurea",
+   "k": 3
+  },
+  {
+   "id": "regjoint",
+   "name": "RegJoint",
+   "maker": "Scaffdex",
+   "group": "spacer",
+   "note": "bioabsorbable PLDLA",
+   "k": 3
+  },
+  {
+   "id": "tiein",
+   "name": "Tie-in trapezium implant",
+   "maker": "Wright Medical",
+   "group": "spacer",
+   "k": 1
+  }
+ ],
+ "studies": [
+  {
+   "id": "6747426-caffiniere",
+   "pmid": "6747426",
+   "au": "August",
+   "yr": 1984,
+   "im": "caffiniere",
+   "co": "dlc-august",
+   "n": 21,
+   "fu": 1.25,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     1.25,
+     76.19,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "24% revised for cup loosening at a mean of 15 months",
+   "src": "abstract"
+  },
+  {
+   "id": "2723373-caffiniere",
+   "pmid": "2723373",
+   "au": "Boeckstyns",
+   "yr": 1989,
+   "im": "caffiniere",
+   "co": "dlc-hillerod",
+   "n": 31,
+   "fu": 4.0,
+   "mn": null,
+   "rev": 4,
+   "pts": [
+    [
+     4.0,
+     87.1,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "1779159-caffiniere"
+  },
+  {
+   "id": "1779159-caffiniere",
+   "pmid": "1779159",
+   "au": "Søndergaard",
+   "yr": 1991,
+   "im": "caffiniere",
+   "co": "dlc-hillerod",
+   "n": 22,
+   "fu": 9.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     9.0,
+     86.36,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "median follow-up 9 years; 18 of 22 original prostheses in place",
+   "src": "abstract",
+   "also": [
+    "Boeckstyns 1989"
+   ]
+  },
+  {
+   "id": "9457567-caffiniere",
+   "pmid": "9457567",
+   "au": "Chakrabarti",
+   "yr": 1997,
+   "im": "caffiniere",
+   "co": "dlc-norwich",
+   "n": 93,
+   "fu": 10.0,
+   "mn": 6,
+   "rev": 11,
+   "pts": [
+    [
+     16.0,
+     89.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "22190568-caffiniere"
+  },
+  {
+   "id": "22190568-caffiniere",
+   "pmid": "22190568",
+   "au": "Johnston",
+   "yr": 2012,
+   "im": "caffiniere",
+   "co": "dlc-norwich",
+   "n": 93,
+   "fu": 19.0,
+   "mn": 16,
+   "rev": null,
+   "pts": [
+    [
+     16.0,
+     89.0,
+     null,
+     null
+    ],
+    [
+     26.0,
+     73.9,
+     61.2,
+     86.6
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "16-year point from the 1997 report of the same cohort (Chakrabarti); 26-year survival free of re-operation",
+   "src": "abstract",
+   "also": [
+    "Chakrabarti 1997"
+   ]
+  },
+  {
+   "id": "9460967-caffiniere",
+   "pmid": "9460967",
+   "au": "Wachtl",
+   "yr": 1998,
+   "im": "caffiniere",
+   "co": "dlc-stgallen",
+   "n": 43,
+   "fu": 5.25,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.67,
+     66.4,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "10357524-caffiniere",
+   "pmid": "10357524",
+   "au": "van Cappelle",
+   "yr": 1999,
+   "im": "caffiniere",
+   "co": "dlc-deventer",
+   "n": 77,
+   "fu": 8.5,
+   "mn": 2,
+   "rev": null,
+   "pts": [
+    [
+     16.0,
+     72.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "44% loosened, half of them revised",
+   "src": "abstract"
+  },
+  {
+   "id": "12685112-caffiniere",
+   "pmid": "12685112",
+   "au": "Amillo",
+   "yr": 2002,
+   "im": "caffiniere",
+   "co": "dlc-navarra",
+   "n": 13,
+   "fu": 8.0,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     8.0,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "no revision reported",
+   "src": "abstract"
+  },
+  {
+   "id": "15936128-caffiniere",
+   "pmid": "15936128",
+   "au": "Skyttä",
+   "yr": 2005,
+   "im": "caffiniere",
+   "co": "dlc-heinola",
+   "n": 57,
+   "fu": null,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     10.0,
+     87.0,
+     73,
+     94
+    ]
+   ],
+   "kind": "km",
+   "dx": "inflammatory",
+   "ds": "retro",
+   "note": "rheumatoid and other inflammatory arthritis; follow-up length read from the 10-year estimate",
+   "src": "abstract"
+  },
+  {
+   "id": "8836072-ledoux",
+   "pmid": "8836072",
+   "au": "Wachtl",
+   "yr": 1996,
+   "im": "ledoux",
+   "co": "ledoux-stgallen",
+   "n": 43,
+   "fu": 2.1,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     1.0,
+     62.0,
+     null,
+     null
+    ],
+    [
+     1.33,
+     59.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "9460967-ledoux"
+  },
+  {
+   "id": "9460967-ledoux",
+   "pmid": "9460967",
+   "au": "Wachtl",
+   "yr": 1998,
+   "im": "ledoux",
+   "co": "ledoux-stgallen",
+   "n": 45,
+   "fu": 2.1,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     1.0,
+     62.0,
+     null,
+     null
+    ],
+    [
+     1.33,
+     58.9,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "12-month point from the 1996 report",
+   "src": "abstract",
+   "also": [
+    "Wachtl 1996"
+   ]
+  },
+  {
+   "id": "7688239-guepar",
+   "pmid": "7688239",
+   "au": "Alnot",
+   "yr": 1993,
+   "im": "guepar",
+   "co": "guepar-bichat",
+   "n": 36,
+   "fu": 3.5,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     3.5,
+     86.11,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "first-generation GUEPAR; 5 failures (cup unsealing, trapezial fracture)",
+   "src": "abstract"
+  },
+  {
+   "id": "12723307-guepar",
+   "pmid": "12723307",
+   "au": "Masmejean",
+   "yr": 2003,
+   "im": "guepar",
+   "co": "guepar-hegp",
+   "n": 63,
+   "fu": 2.4,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     2.4,
+     98.41,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "anatomical (second-generation) stem",
+   "src": "abstract"
+  },
+  {
+   "id": "19251239-guepar",
+   "pmid": "19251239",
+   "au": "Lemoine",
+   "yr": 2009,
+   "im": "guepar",
+   "co": "guepar-lille",
+   "n": 84,
+   "fu": 4.2,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     4.2,
+     98.81,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "GUEPAR II, two centres",
+   "src": "abstract"
+  },
+  {
+   "id": "14642506-srtmc",
+   "pmid": "14642506",
+   "au": "Pérez-Ubeda",
+   "yr": 2003,
+   "im": "srtmc",
+   "co": "sr-madrid",
+   "n": 20,
+   "fu": 2.75,
+   "mn": 2,
+   "rev": 4,
+   "pts": [
+    [
+     2.75,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "55% loosened, 15% ankylosed",
+   "src": "abstract"
+  },
+  {
+   "id": "19786406-srtmc",
+   "pmid": "19786406",
+   "au": "Pendse",
+   "yr": 2009,
+   "im": "srtmc",
+   "co": "sr-rotherham",
+   "n": 62,
+   "fu": 3.0,
+   "mn": null,
+   "rev": 7,
+   "pts": [
+    [
+     3.0,
+     91.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "20185250-srtmc",
+   "pmid": "20185250",
+   "au": "van Rijn",
+   "yr": 2010,
+   "im": "srtmc",
+   "co": "sr-tilburg",
+   "n": 15,
+   "fu": 3.0,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     3.0,
+     93.33,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "26852245-srtmc",
+   "pmid": "26852245",
+   "au": "ten Brinke",
+   "yr": 2016,
+   "im": "srtmc",
+   "co": "sr-delft",
+   "n": 10,
+   "fu": 5.0,
+   "mn": null,
+   "rev": 2,
+   "pts": [
+    [
+     5.0,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp RSA",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "33546653-srtmc"
+  },
+  {
+   "id": "33546653-srtmc",
+   "pmid": "33546653",
+   "au": "ten Brinke",
+   "yr": 2021,
+   "im": "srtmc",
+   "co": "sr-delft",
+   "n": 10,
+   "fu": 10.0,
+   "mn": null,
+   "rev": 2,
+   "pts": [
+    [
+     5.0,
+     80.0,
+     null,
+     null
+    ],
+    [
+     10.0,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp RSA",
+   "note": "two early revisions; two more loose implants in situ at 10 years",
+   "src": "abstract",
+   "also": [
+    "ten Brinke 2016"
+   ]
+  },
+  {
+   "id": "15754707-arpe",
+   "pmid": "15754707",
+   "au": "Jacoulet",
+   "yr": 2005,
+   "im": "arpe",
+   "co": "arpe-castres",
+   "n": 37,
+   "fu": 3.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     3.0,
+     91.89,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "17524698-arpe",
+   "pmid": "17524698",
+   "au": "Apard",
+   "yr": 2007,
+   "im": "arpe",
+   "co": "arpe-angers",
+   "n": 43,
+   "fu": 5.0,
+   "mn": 5,
+   "rev": 7,
+   "pts": [
+    [
+     5.0,
+     85.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "32157942-arpe"
+  },
+  {
+   "id": "32157942-arpe",
+   "pmid": "32157942",
+   "au": "Dumartinet-Gibaud",
+   "yr": 2020,
+   "im": "arpe",
+   "co": "arpe-angers",
+   "n": 80,
+   "fu": null,
+   "mn": 10,
+   "rev": 21,
+   "pts": [
+    [
+     10.0,
+     85.0,
+     null,
+     null
+    ],
+    [
+     15.0,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "27 of 80 lost to follow-up; 8 revisions in the first year (learning curve)",
+   "src": "abstract",
+   "also": [
+    "Apard 2007"
+   ]
+  },
+  {
+   "id": "23409567-arpe",
+   "pmid": "23409567",
+   "au": "Vanden Eecken",
+   "yr": 2012,
+   "im": "arpe",
+   "co": "arpe-ghent",
+   "n": 49,
+   "fu": 6.0,
+   "mn": 3,
+   "rev": 4,
+   "pts": [
+    [
+     5.0,
+     97.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "24334554-arpe",
+   "pmid": "24334554",
+   "au": "Martin-Ferrero",
+   "yr": 2014,
+   "im": "arpe",
+   "co": "arpe-valladolid",
+   "n": 69,
+   "fu": 10.0,
+   "mn": 10,
+   "rev": null,
+   "pts": [
+    [
+     10.0,
+     93.9,
+     82.3,
+     97.9
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "39271493-arpe"
+  },
+  {
+   "id": "31495260-arpe",
+   "pmid": "31495260",
+   "au": "Martin-Ferrero",
+   "yr": 2020,
+   "im": "arpe",
+   "co": "arpe-valladolid",
+   "n": 216,
+   "fu": null,
+   "mn": 10,
+   "rev": 16,
+   "pts": [
+    [
+     10.0,
+     93.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "39271493-arpe"
+  },
+  {
+   "id": "34209613-arpe",
+   "pmid": "34209613",
+   "au": "Martin-Ferrero",
+   "yr": 2021,
+   "im": "arpe",
+   "co": "arpe-valladolid",
+   "n": null,
+   "fu": null,
+   "mn": 10,
+   "rev": null,
+   "pts": [
+    [
+     10.0,
+     92.2,
+     89.1,
+     96.1
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "patients over 65 years",
+   "src": "abstract",
+   "supersededBy": "39271493-arpe"
+  },
+  {
+   "id": "39271493-arpe",
+   "pmid": "39271493",
+   "au": "Simón-Pérez",
+   "yr": 2024,
+   "im": "arpe",
+   "co": "arpe-valladolid",
+   "n": 221,
+   "fu": 11.4,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.33,
+     96.8,
+     null,
+     null
+    ],
+    [
+     10.0,
+     93.96,
+     null,
+     null
+    ],
+    [
+     20.0,
+     89.01,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "consecutive Arpe implants 1999–2008; Kaplan–Meier 96.8% at 64, 94.0% at 120 and 89.0% at 240 months",
+   "src": "full text",
+   "also": [
+    "Martin-Ferrero 2020",
+    "Martin-Ferrero 2014",
+    "Martin-Ferrero 2021"
+   ]
+  },
+  {
+   "id": "28666676-arpe",
+   "pmid": "28666676",
+   "au": "Cootjans",
+   "yr": 2017,
+   "im": "arpe",
+   "co": "arpe-kortrijk",
+   "n": 166,
+   "fu": 6.7,
+   "mn": 5,
+   "rev": 5,
+   "pts": [
+    [
+     6.7,
+     96.0,
+     91,
+     98
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "31910169-arpe",
+   "pmid": "31910169",
+   "au": "Gómez-Garrido",
+   "yr": 2019,
+   "im": "arpe",
+   "co": "arpe-gomez",
+   "n": 137,
+   "fu": 5.0,
+   "mn": null,
+   "rev": 9,
+   "pts": [
+    [
+     5.0,
+     92.7,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "32490784-arpe",
+   "pmid": "32490784",
+   "au": "De Smet",
+   "yr": 2020,
+   "im": "arpe",
+   "co": "arpe-leuven",
+   "n": 66,
+   "fu": 10.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     10.0,
+     87.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "87% free of removal; 82% counting cup revision, 80% counting neck exchange",
+   "src": "abstract"
+  },
+  {
+   "id": "38114074-arpe",
+   "pmid": "38114074",
+   "au": "Druel",
+   "yr": 2024,
+   "im": "arpe",
+   "co": "arpe-lyon",
+   "n": 41,
+   "fu": null,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     83.0,
+     null,
+     null
+    ],
+    [
+     30.0,
+     50.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "29117844-arpe",
+   "pmid": "29117844",
+   "au": "Craik",
+   "yr": 2017,
+   "im": "arpe",
+   "co": "arpe-epsom",
+   "n": 110,
+   "fu": 2.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     2.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "14% had further surgery",
+   "src": "abstract"
+  },
+  {
+   "id": "38389259-arpe",
+   "pmid": "38389259",
+   "au": "Van Geel",
+   "yr": 2025,
+   "im": "arpe",
+   "co": "arpe-roeselare",
+   "n": 43,
+   "fu": 16.4,
+   "mn": 15,
+   "rev": 7,
+   "pts": [
+    [
+     16.5,
+     84.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "5 of 7 failures in the first 3 years",
+   "src": "abstract"
+  },
+  {
+   "id": "23677958-ivory",
+   "pmid": "23677958",
+   "au": "Goubau",
+   "yr": 2013,
+   "im": "ivory",
+   "co": "ivory-bruges",
+   "n": 22,
+   "fu": 5.6,
+   "mn": 5,
+   "rev": 1,
+   "pts": [
+    [
+     5.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "30227766-ivory"
+  },
+  {
+   "id": "30227766-ivory",
+   "pmid": "30227766",
+   "au": "Vissers",
+   "yr": 2019,
+   "im": "ivory",
+   "co": "ivory-bruges",
+   "n": 26,
+   "fu": 10.8,
+   "mn": 10,
+   "rev": 4,
+   "pts": [
+    [
+     5.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "5-year point from Goubau 2013 (same cohort)",
+   "src": "abstract",
+   "also": [
+    "Goubau 2013"
+   ]
+  },
+  {
+   "id": "32697106-ivory",
+   "pmid": "32697106",
+   "au": "Vanmierlo",
+   "yr": 2022,
+   "im": "ivory",
+   "co": "ivory-bruges-men",
+   "n": 14,
+   "fu": 5.4,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     5.4,
+     78.57,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "men only: 7 of 14 failed, 3 revised (the rest left in situ as spacers)",
+   "src": "abstract"
+  },
+  {
+   "id": "27104079-ivory",
+   "pmid": "27104079",
+   "au": "Spaans",
+   "yr": 2016,
+   "im": "ivory",
+   "co": "ivory-nieuwegein",
+   "n": 20,
+   "fu": 3.1,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     3.1,
+     85.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "revision surgery in 3 of 20 (one open reduction)",
+   "src": "abstract"
+  },
+  {
+   "id": "30295600-ivory",
+   "pmid": "30295600",
+   "au": "Závodský",
+   "yr": 2018,
+   "im": "ivory",
+   "co": "ivory-karvina",
+   "n": 48,
+   "fu": 4.3,
+   "mn": 3,
+   "rev": 4,
+   "pts": [
+    [
+     3.0,
+     97.9,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "median follow-up 52 months",
+   "src": "abstract"
+  },
+  {
+   "id": "31992116-ivory",
+   "pmid": "31992116",
+   "au": "Tchurukdichian",
+   "yr": 2020,
+   "im": "ivory",
+   "co": "ivory-tchuruk",
+   "n": 110,
+   "fu": null,
+   "mn": 10,
+   "rev": 6,
+   "pts": [
+    [
+     10.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "32295633-ivory",
+   "pmid": "32295633",
+   "au": "Froschauer",
+   "yr": 2020,
+   "im": "ivory",
+   "co": "ivory-linz",
+   "n": 29,
+   "fu": 4.5,
+   "mn": 2,
+   "rev": null,
+   "pts": [
+    [
+     4.5,
+     93.1,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "23352564-isis",
+   "pmid": "23352564",
+   "au": "Seng",
+   "yr": 2013,
+   "im": "isis",
+   "co": "isis-lille",
+   "n": 30,
+   "fu": 2.5,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     3.5,
+     93.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "90% cemented cups",
+   "src": "abstract",
+   "supersededBy": "36165407-isis"
+  },
+  {
+   "id": "36165407-isis",
+   "pmid": "36165407",
+   "au": "Fauquette",
+   "yr": 2023,
+   "im": "isis",
+   "co": "isis-lille",
+   "n": 77,
+   "fu": 9.0,
+   "mn": 5,
+   "rev": 5,
+   "pts": [
+    [
+     9.0,
+     94.0,
+     85,
+     97
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "cemented cups loosened more often than screwed cups",
+   "src": "abstract",
+   "also": [
+    "Seng 2013"
+   ]
+  },
+  {
+   "id": "34148810-isis",
+   "pmid": "34148810",
+   "au": "Sánchez-Crespo",
+   "yr": 2021,
+   "im": "isis",
+   "co": "isis-madrid",
+   "n": 51,
+   "fu": 2.1,
+   "mn": 1,
+   "rev": 0,
+   "pts": [
+    [
+     2.1,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "screwed conical cups",
+   "src": "abstract"
+  },
+  {
+   "id": "35533879-isis",
+   "pmid": "35533879",
+   "au": "Buffet",
+   "yr": 2022,
+   "im": "isis",
+   "co": "isis-besancon",
+   "n": 23,
+   "fu": 6.3,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     9.25,
+     94.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "men only; median follow-up 76 months; 2 reoperations for ossification without implant revision",
+   "src": "abstract"
+  },
+  {
+   "id": "11291324-roseland",
+   "pmid": "11291324",
+   "au": "Schuhl",
+   "yr": 2001,
+   "im": "roseland",
+   "co": "roseland-rouen",
+   "n": 45,
+   "fu": 1.17,
+   "mn": null,
+   "rev": 8,
+   "pts": [
+    [
+     1.17,
+     82.22,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "8 re-operations, mostly cemented trapezial components",
+   "src": "abstract"
+  },
+  {
+   "id": "20346724-roseland",
+   "pmid": "20346724",
+   "au": "Guardia",
+   "yr": 2010,
+   "im": "roseland",
+   "co": "roseland-marseille",
+   "n": 79,
+   "fu": 3.65,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "no revision count in the abstract",
+   "src": "abstract",
+   "excluded": "no revision figure"
+  },
+  {
+   "id": "25769771-roseland",
+   "pmid": "25769771",
+   "au": "Semere",
+   "yr": 2015,
+   "im": "roseland",
+   "co": "roseland-grenoble",
+   "n": 64,
+   "fu": 12.5,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     12.5,
+     91.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "25% complications, 70% abnormal radiographs (mostly asymptomatic)",
+   "src": "abstract"
+  },
+  {
+   "id": "21075665-rubis",
+   "pmid": "21075665",
+   "au": "Maes",
+   "yr": 2010,
+   "im": "rubis",
+   "co": "rubis-stquentin",
+   "n": 118,
+   "fu": 7.3,
+   "mn": 5,
+   "rev": 9,
+   "pts": [
+    [
+     5.0,
+     93.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "28166695-rubis"
+  },
+  {
+   "id": "28166695-rubis",
+   "pmid": "28166695",
+   "au": "Dehl",
+   "yr": 2017,
+   "im": "rubis",
+   "co": "rubis-stquentin",
+   "n": 115,
+   "fu": 10.0,
+   "mn": null,
+   "rev": 11,
+   "pts": [
+    [
+     5.0,
+     93.0,
+     null,
+     null
+    ],
+    [
+     10.0,
+     89.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "115 of 253 implants reviewed; 5-year point from Maes 2010 (same centre); 13% dislocated, mostly after injury",
+   "src": "abstract",
+   "also": [
+    "Maes 2010"
+   ]
+  },
+  {
+   "id": "16928416-elektra",
+   "pmid": "16928416",
+   "au": "Regnard",
+   "yr": 2006,
+   "im": "elektra",
+   "co": "elektra-dijon",
+   "n": 100,
+   "fu": 4.5,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "15 trapezial cups not osseointegrated, 7 dislocations; revisions not counted in the abstract",
+   "src": "abstract",
+   "excluded": "no revision figure"
+  },
+  {
+   "id": "18991176-elektra",
+   "pmid": "18991176",
+   "au": "Hansen",
+   "yr": 2008,
+   "im": "elektra",
+   "co": "elektra-holstebro",
+   "n": 17,
+   "fu": 2.9,
+   "mn": null,
+   "rev": 6,
+   "pts": [
+    [
+     2.9,
+     64.71,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "22491000-elektra",
+   "pmid": "22491000",
+   "au": "Klahn",
+   "yr": 2012,
+   "im": "elektra",
+   "co": "elektra-gentofte",
+   "n": 38,
+   "fu": 4.0,
+   "mn": null,
+   "rev": 17,
+   "pts": [
+    [
+     3.0,
+     76.0,
+     null,
+     null
+    ],
+    [
+     6.0,
+     56.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "cumulative revision 24% at 36 and 44% at 72 months; includes 3 rheumatoid thumbs",
+   "src": "abstract"
+  },
+  {
+   "id": "21768213-elektra",
+   "pmid": "21768213",
+   "au": "Hernández-Cortés",
+   "yr": 2012,
+   "im": "elektra",
+   "co": "elektra-granada",
+   "n": 19,
+   "fu": 2.4,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     2.4,
+     84.21,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "9 of 19 painful with osteolysis",
+   "src": "abstract"
+  },
+  {
+   "id": "31510855-elektra",
+   "pmid": "31510855",
+   "au": "Froschauer",
+   "yr": 2020,
+   "im": "elektra",
+   "co": "elektra-linz",
+   "n": 37,
+   "fu": 13.3,
+   "mn": null,
+   "rev": 17,
+   "pts": [
+    [
+     13.3,
+     54.05,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "metallosis at 15 of 17 revisions",
+   "src": "abstract"
+  },
+  {
+   "id": "38664698-elektra",
+   "pmid": "38664698",
+   "au": "Frey",
+   "yr": 2024,
+   "im": "elektra",
+   "co": "elektra-heidelberg",
+   "n": 10,
+   "fu": 6.2,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     7.9,
+     68.6,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "18694921-moje",
+   "pmid": "18694921",
+   "au": "Hansen",
+   "yr": 2008,
+   "im": "moje",
+   "co": "moje-aarhus",
+   "n": 9,
+   "fu": 1.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     1.0,
+     66.67,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "22791610-moje",
+   "pmid": "22791610",
+   "au": "Kaszap",
+   "yr": 2012,
+   "im": "moje",
+   "co": "moje-heidelberg",
+   "n": 12,
+   "fu": 4.2,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     4.2,
+     58.33,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "all loosened, migrated or tilted",
+   "src": "abstract"
+  },
+  {
+   "id": "28103747-moje",
+   "pmid": "28103747",
+   "au": "Kollig",
+   "yr": 2017,
+   "im": "moje",
+   "co": "moje-kollig",
+   "n": 29,
+   "fu": 2.75,
+   "mn": null,
+   "rev": 15,
+   "pts": [
+    [
+     2.75,
+     48.28,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "uncemented ceramic-on-ceramic reverse design with bioactive coating (brand not named in the abstract)",
+   "src": "abstract"
+  },
+  {
+   "id": "26170338-motec",
+   "pmid": "26170338",
+   "au": "Thillemann",
+   "yr": 2016,
+   "im": "motec",
+   "co": "motec-aarhus",
+   "n": 42,
+   "fu": 2.2,
+   "mn": null,
+   "rev": 17,
+   "pts": [
+    [
+     2.0,
+     58.0,
+     40,
+     72
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "metal-on-metal; 2-year cumulative revision 42% (28–60)",
+   "src": "abstract"
+  },
+  {
+   "id": "42713984-motec",
+   "pmid": "42713984",
+   "au": "Rautio",
+   "yr": 2026,
+   "im": "motec",
+   "co": "motec-holstebro",
+   "n": 69,
+   "fu": 10.0,
+   "mn": null,
+   "rev": 25,
+   "pts": [
+    [
+     10.0,
+     63.77,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp RSA",
+   "note": "22 cementless metal-on-metal screw cups (10 revised) and 47 cemented polyethylene cups (15 revised)",
+   "src": "abstract"
+  },
+  {
+   "id": "23286684-maia",
+   "pmid": "23286684",
+   "au": "Kubát",
+   "yr": 2012,
+   "im": "maia",
+   "co": "maia-havlbrod",
+   "n": 36,
+   "fu": 3.5,
+   "mn": 3.1,
+   "rev": 1,
+   "pts": [
+    [
+     3.5,
+     97.22,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "27740461-maia",
+   "pmid": "27740461",
+   "au": "Bricout",
+   "yr": 2016,
+   "im": "maia",
+   "co": "maia-lyon",
+   "n": 156,
+   "fu": null,
+   "mn": null,
+   "rev": 12,
+   "pts": [
+    [
+     5.2,
+     90.8,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "18 re-operations, implant removed in 12",
+   "src": "abstract"
+  },
+  {
+   "id": "28711157-maia",
+   "pmid": "28711157",
+   "au": "Toffoli",
+   "yr": 2017,
+   "im": "maia",
+   "co": "maia-montpellier",
+   "n": 96,
+   "fu": 6.3,
+   "mn": 5,
+   "rev": 4,
+   "pts": [
+    [
+     6.0,
+     93.0,
+     87,
+     98
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "36329561-maia"
+  },
+  {
+   "id": "36329561-maia",
+   "pmid": "36329561",
+   "au": "Chiche",
+   "yr": 2023,
+   "im": "maia",
+   "co": "maia-montpellier",
+   "n": 191,
+   "fu": null,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     11.7,
+     88.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "2001–2016 implants from the same centre as Toffoli (overlapping patients)",
+   "src": "abstract",
+   "also": [
+    "Toffoli 2024",
+    "Toffoli 2017"
+   ]
+  },
+  {
+   "id": "38935000-maia",
+   "pmid": "38935000",
+   "au": "Toffoli",
+   "yr": 2024,
+   "im": "maia",
+   "co": "maia-montpellier",
+   "n": 92,
+   "fu": 11.2,
+   "mn": 10,
+   "rev": 8,
+   "pts": [
+    [
+     5.0,
+     93.0,
+     87,
+     98
+    ],
+    [
+     10.0,
+     88.0,
+     84,
+     93
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "36329561-maia"
+  },
+  {
+   "id": "29132240-maia",
+   "pmid": "29132240",
+   "au": "Caekebeke",
+   "yr": 2018,
+   "im": "maia",
+   "co": "maia-genk",
+   "n": 50,
+   "fu": 5.4,
+   "mn": 4.7,
+   "rev": 2,
+   "pts": [
+    [
+     5.4,
+     96.0,
+     85,
+     99
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "unconstrained cups, guideline-based cup placement",
+   "src": "abstract"
+  },
+  {
+   "id": "30951876-maia",
+   "pmid": "30951876",
+   "au": "Andrzejewski",
+   "yr": 2019,
+   "im": "maia",
+   "co": "maia-baudour",
+   "n": 113,
+   "fu": 5.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     92.2,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "12.4% re-operated (mostly for periprosthetic ossification)",
+   "src": "abstract"
+  },
+  {
+   "id": "33928853-maia",
+   "pmid": "33928853",
+   "au": "Seaourt",
+   "yr": 2021,
+   "im": "maia",
+   "co": "maia-seaourt",
+   "n": 48,
+   "fu": 9.0,
+   "mn": 8,
+   "rev": 0,
+   "pts": [
+    [
+     9.0,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "41681081-maia",
+   "pmid": "41681081",
+   "au": "Cuenca-Llavall",
+   "yr": 2026,
+   "im": "maia",
+   "co": "maia-althaia",
+   "n": 217,
+   "fu": 3.6,
+   "mn": null,
+   "rev": 8,
+   "pts": [
+    [
+     3.0,
+     96.4,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "median follow-up 3.6 years",
+   "src": "abstract"
+  },
+  {
+   "id": "41692415-maia-dm",
+   "pmid": "41692415",
+   "au": "Dass",
+   "yr": 2026,
+   "im": "maia-dm",
+   "co": "maiadm-oswestry",
+   "n": 106,
+   "fu": 4.4,
+   "mn": null,
+   "rev": 2,
+   "pts": [
+    [
+     4.4,
+     97.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "2 cups revised for loosening; maximum follow-up 6 years",
+   "src": "abstract"
+  },
+  {
+   "id": "34575201-touch",
+   "pmid": "34575201",
+   "au": "Froschauer",
+   "yr": 2021,
+   "im": "touch",
+   "co": "touch-linz",
+   "n": 40,
+   "fu": 1.0,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "one dislocation; revisions not counted",
+   "src": "abstract",
+   "supersededBy": "42658123-touch"
+  },
+  {
+   "id": "42658123-touch",
+   "pmid": "42658123",
+   "au": "Froschauer",
+   "yr": 2026,
+   "im": "touch",
+   "co": "touch-linz",
+   "n": 113,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 4,
+   "pts": [
+    [
+     2.0,
+     97.3,
+     94.3,
+     100
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "single surgeon, dual-mobility prosthesis (Linz Touch series); 11 re-operations, 4 revisions",
+   "src": "abstract",
+   "also": [
+    "Froschauer 2021"
+   ]
+  },
+  {
+   "id": "34419623-touch",
+   "pmid": "34419623",
+   "au": "Gonzalez-Espino",
+   "yr": 2021,
+   "im": "touch",
+   "co": "touch-bouge",
+   "n": 92,
+   "fu": 1.33,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     1.33,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "no dislocation, fracture or loosening",
+   "src": "abstract"
+  },
+  {
+   "id": "37310049-touch",
+   "pmid": "37310049",
+   "au": "Herren",
+   "yr": 2023,
+   "im": "touch",
+   "co": "touch-schulthess",
+   "n": 130,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 4,
+   "pts": [
+    [
+     2.0,
+     96.0,
+     90,
+     99
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry (single centre)",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "42499243-touch"
+  },
+  {
+   "id": "42499243-touch",
+   "pmid": "42499243",
+   "au": "Herren",
+   "yr": 2026,
+   "im": "touch",
+   "co": "touch-schulthess",
+   "n": 125,
+   "fu": 5.0,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     2.0,
+     96.0,
+     90,
+     99
+    ],
+    [
+     5.0,
+     96.0,
+     92,
+     100
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry (single centre)",
+   "note": "Schulthess Klinik registry, dual-mobility prosthesis; 2-year point from Herren 2023",
+   "src": "abstract",
+   "also": [
+    "Herren 2023"
+   ]
+  },
+  {
+   "id": "37690041-touch",
+   "pmid": "37690041",
+   "au": "Filuś",
+   "yr": 2023,
+   "im": "touch",
+   "co": "touch-karvina",
+   "n": 56,
+   "fu": 2.0,
+   "mn": 2,
+   "rev": 0,
+   "pts": [
+    [
+     2.0,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "no dislocation or loosening",
+   "src": "abstract"
+  },
+  {
+   "id": "40402313-touch",
+   "pmid": "40402313",
+   "au": "Frey",
+   "yr": 2025,
+   "im": "touch",
+   "co": "touch-heidelberg",
+   "n": 88,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 4,
+   "pts": [
+    [
+     2.0,
+     96.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "40381841-touch",
+   "pmid": "40381841",
+   "au": "Falaise",
+   "yr": 2025,
+   "im": "touch",
+   "co": "touch-stchamond",
+   "n": 61,
+   "fu": 6.5,
+   "mn": 5,
+   "rev": 1,
+   "pts": [
+    [
+     6.5,
+     98.36,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "one cup revised for loosening at 7 years",
+   "src": "abstract"
+  },
+  {
+   "id": "34162273-touch",
+   "pmid": "34162273",
+   "au": "Lussiez",
+   "yr": 2021,
+   "im": "touch",
+   "co": "touch-monaco",
+   "n": 107,
+   "fu": null,
+   "mn": 3,
+   "rev": 5,
+   "pts": [
+    [
+     3.0,
+     95.33,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "4.6% complications needing revision (cup loosening, polyethylene wear); no dislocation",
+   "src": "abstract"
+  },
+  {
+   "id": "36855785-touch",
+   "pmid": "36855785",
+   "au": "Falkner",
+   "yr": 2023,
+   "im": "touch",
+   "co": "touch-ludwigshafen",
+   "n": 55,
+   "fu": 2.1,
+   "mn": 1,
+   "rev": 0,
+   "pts": [
+    [
+     2.1,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "41015915-touch",
+   "pmid": "41015915",
+   "au": "Reyniers",
+   "yr": 2026,
+   "im": "touch",
+   "co": "touch-antwerp",
+   "n": 184,
+   "fu": 2.6,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     2.6,
+     97.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "single surgeon; consecutive Arpe (2018–2020) then Touch (2021–2022)",
+   "src": "abstract"
+  },
+  {
+   "id": "41015915-arpe",
+   "pmid": "41015915",
+   "au": "Reyniers",
+   "yr": 2026,
+   "im": "arpe",
+   "co": "arpe-antwerp",
+   "n": 168,
+   "fu": 2.2,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     2.2,
+     96.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "single surgeon; 4.2% dislocated",
+   "src": "abstract"
+  },
+  {
+   "id": "31964213-moovis",
+   "pmid": "31964213",
+   "au": "Martins",
+   "yr": 2020,
+   "im": "moovis",
+   "co": "moovis-clermont",
+   "n": 46,
+   "fu": 5.0,
+   "mn": 2,
+   "rev": 0,
+   "pts": [
+    [
+     5.0,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "32397782-moovis",
+   "pmid": "32397782",
+   "au": "Dremstrup",
+   "yr": 2021,
+   "im": "moovis",
+   "co": "moovis-denmark",
+   "n": 200,
+   "fu": 2.0,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "early complications of the first 200",
+   "src": "abstract",
+   "supersededBy": "42484002-moovis"
+  },
+  {
+   "id": "42484002-moovis",
+   "pmid": "42484002",
+   "au": "Stilling",
+   "yr": 2026,
+   "im": "moovis",
+   "co": "moovis-denmark",
+   "n": 484,
+   "fu": 5.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     9.0,
+     87.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp RSA",
+   "note": "9-year survival 98% for cup removal for aseptic loosening, 87% for removal/exchange of any component; earlier report of the first 200: Dremstrup 2021",
+   "src": "abstract",
+   "also": [
+    "Dremstrup 2021"
+   ]
+  },
+  {
+   "id": "38664698-moovis",
+   "pmid": "38664698",
+   "au": "Frey",
+   "yr": 2024,
+   "im": "moovis",
+   "co": "moovis-heidelberg",
+   "n": 21,
+   "fu": 3.5,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     3.5,
+     95.2,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "one neck exchange for restricted movement",
+   "src": "abstract"
+  },
+  {
+   "id": "31271330-elektra",
+   "pmid": "31271330",
+   "au": "Thorkildsen",
+   "yr": 2019,
+   "im": "elektra",
+   "co": "nar-elektra",
+   "n": 20,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     2.0,
+     75.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "RCT",
+   "note": "prosthesis arm of an RCT against LRTI (Oslo); 5 component revisions. Norwegian patients of this era are also in the national register, so the register estimate (longer follow-up) is used instead",
+   "src": "abstract",
+   "supersededBy": "24784114-elektra"
+  },
+  {
+   "id": "37140370-moovis",
+   "pmid": "37140370",
+   "au": "Klim",
+   "yr": 2023,
+   "im": "moovis",
+   "co": "moovis-graz-rct",
+   "n": 82,
+   "fu": 1.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     1.0,
+     96.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "RCT",
+   "note": "prosthesis arm of an RCT against Epping resection-suspension",
+   "src": "abstract"
+  },
+  {
+   "id": "37459139-maia",
+   "pmid": "37459139",
+   "au": "de Jong",
+   "yr": 2023,
+   "im": "maia",
+   "co": "maia-zwolle-rct",
+   "n": 31,
+   "fu": 1.0,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "RCT",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "40653881-maia"
+  },
+  {
+   "id": "40653881-maia",
+   "pmid": "40653881",
+   "au": "Bonhof-Jansen",
+   "yr": 2026,
+   "im": "maia",
+   "co": "maia-zwolle-rct",
+   "n": 31,
+   "fu": 5.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     93.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "RCT",
+   "note": "prosthesis arm of an RCT against trapeziectomy (women ≥ 40); 28 of the arm followed to 5 years",
+   "src": "abstract",
+   "also": [
+    "de Jong 2023"
+   ]
+  },
+  {
+   "id": "30016903-ivory",
+   "pmid": "30016903",
+   "au": "Cebrian-Gomez",
+   "yr": 2019,
+   "im": "ivory",
+   "co": "ivory-elda",
+   "n": 84,
+   "fu": 4.0,
+   "mn": 2,
+   "rev": 3,
+   "pts": [
+    [
+     4.0,
+     96.43,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp comparative",
+   "note": "revisions: two dislocations and one cup loosening",
+   "src": "abstract"
+  },
+  {
+   "id": "24784114-silicone",
+   "pmid": "24784114",
+   "au": "Krukhaug (NAR)",
+   "yr": 2014,
+   "im": "silicone",
+   "co": "nar-silicone",
+   "n": 326,
+   "fu": 7.9,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     90.0,
+     86,
+     93
+    ],
+    [
+     10.0,
+     89.0,
+     85,
+     93
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry",
+   "note": "Norwegian Arthroplasty Register 1994–2011 (Table 2 of the paper); revision for any reason; median follow-up 7.9 years; osteoarthritis and inflammatory arthritis",
+   "src": "full text"
+  },
+  {
+   "id": "24784114-swansonti",
+   "pmid": "24784114",
+   "au": "Krukhaug (NAR)",
+   "yr": 2014,
+   "im": "swansonti",
+   "co": "nar-swansonti",
+   "n": 71,
+   "fu": 11.7,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     94.0,
+     89,
+     100
+    ],
+    [
+     10.0,
+     94.0,
+     89,
+     100
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry",
+   "note": "Norwegian Arthroplasty Register 1994–2011 (Table 2 of the paper); revision for any reason; median follow-up 11.7 years",
+   "src": "full text"
+  },
+  {
+   "id": "24784114-elektra",
+   "pmid": "24784114",
+   "au": "Krukhaug (NAR)",
+   "yr": 2014,
+   "im": "elektra",
+   "co": "nar-elektra",
+   "n": 29,
+   "fu": 2.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     5.0,
+     90.0,
+     75,
+     100
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry",
+   "note": "Norwegian Arthroplasty Register 1994–2011 (Table 2 of the paper); revision for any reason; median follow-up 2.0 years",
+   "src": "full text",
+   "also": [
+    "Thorkildsen 2019"
+   ]
+  },
+  {
+   "id": "24784114-motec",
+   "pmid": "24784114",
+   "au": "Krukhaug (NAR)",
+   "yr": 2014,
+   "im": "motec",
+   "co": "nar-motec",
+   "n": 53,
+   "fu": 1.9,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     3.0,
+     91.0,
+     81,
+     100
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "registry",
+   "note": "Norwegian Arthroplasty Register 1994–2011 (Table 2 of the paper); revision for any reason; median follow-up 1.9 years; 3-year estimate (too few at risk for 5)",
+   "src": "full text"
+  },
+  {
+   "id": "23343372-elektra",
+   "pmid": "23343372",
+   "au": "Hansen",
+   "yr": 2013,
+   "im": "elektra",
+   "co": "elektra-holstebro-rct",
+   "n": 16,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 2,
+   "pts": [
+    [
+     2.0,
+     87.5,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "RCT (RSA)",
+   "note": "uncemented Elektra screw-cup arm of an RSA trial against a cemented cup",
+   "src": "abstract"
+  },
+  {
+   "id": "39169762-carpofit",
+   "pmid": "39169762",
+   "au": "Joosten",
+   "yr": 2025,
+   "im": "carpofit",
+   "co": "carpofit-osnabrueck",
+   "n": 292,
+   "fu": 10.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     10.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "39669852-srtmc",
+   "pmid": "39669852",
+   "au": "Shintaku",
+   "yr": 2024,
+   "im": "srtmc",
+   "co": "sr-tokyo",
+   "n": 4,
+   "fu": 20.6,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     20.6,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "case series",
+   "note": "four Avanta implants, all radiographically loose but unrevised",
+   "src": "abstract"
+  },
+  {
+   "id": "39624562-maia",
+   "pmid": "39624562",
+   "au": "Correia",
+   "yr": 2024,
+   "im": "maia",
+   "co": "maia-braga",
+   "n": 22,
+   "fu": 4.7,
+   "mn": 3,
+   "rev": 3,
+   "pts": [
+    [
+     5.0,
+     86.4,
+     78.3,
+     93.3
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "27890249-pyrocardan",
+   "pmid": "27890249",
+   "au": "Lauwers",
+   "yr": 2016,
+   "im": "pyrocardan",
+   "co": "pyrocardan-maastricht",
+   "n": 27,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 5,
+   "pts": [
+    [
+     2.0,
+     81.48,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "5 re-operations (pain, grinding, dislocation); early-stage (Eaton I–II) osteoarthritis",
+   "src": "abstract"
+  },
+  {
+   "id": "33282537-pyrocardan",
+   "pmid": "33282537",
+   "au": "Logan",
+   "yr": 2020,
+   "im": "pyrocardan",
+   "co": "pyrocardan-brisbane",
+   "n": 40,
+   "fu": 2.4,
+   "mn": 1,
+   "rev": 0,
+   "pts": [
+    [
+     2.4,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "32961291-pyrocardan",
+   "pmid": "32961291",
+   "au": "Gerace",
+   "yr": 2020,
+   "im": "pyrocardan",
+   "co": "pyrocardan-nantes",
+   "n": 103,
+   "fu": null,
+   "mn": 5,
+   "rev": 4,
+   "pts": [
+    [
+     5.0,
+     96.2,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract",
+   "supersededBy": "39736465-pyrocardan"
+  },
+  {
+   "id": "40750078-pyrocardan",
+   "pmid": "40750078",
+   "au": "Sos",
+   "yr": 2025,
+   "im": "pyrocardan",
+   "co": "pyrocardan-nantes",
+   "n": 56,
+   "fu": 4.25,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     4.25,
+     93.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "patients aged 50 or younger",
+   "src": "abstract",
+   "supersededBy": "39736465-pyrocardan"
+  },
+  {
+   "id": "39736465-pyrocardan",
+   "pmid": "39736465",
+   "au": "Chiarella",
+   "yr": 2025,
+   "im": "pyrocardan",
+   "co": "pyrocardan-nantes",
+   "n": 199,
+   "fu": 11.4,
+   "mn": 10,
+   "rev": 6,
+   "pts": [
+    [
+     5.0,
+     96.2,
+     null,
+     null
+    ],
+    [
+     11.4,
+     94.3,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "designer centre; 89 of 199 implants lost to follow-up; 5-year point from Gerace 2020 (same centre, prospective series)",
+   "src": "abstract",
+   "also": [
+    "Gerace 2020",
+    "Sos 2025"
+   ]
+  },
+  {
+   "id": "35676598-pyrocardan",
+   "pmid": "35676598",
+   "au": "Smeraglia",
+   "yr": 2022,
+   "im": "pyrocardan",
+   "co": "pyrocardan-naples",
+   "n": 119,
+   "fu": 5.2,
+   "mn": 4,
+   "rev": null,
+   "pts": [
+    [
+     2.0,
+     99.0,
+     null,
+     null
+    ],
+    [
+     4.0,
+     98.0,
+     null,
+     null
+    ],
+    [
+     7.0,
+     95.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "37564623-pyrocardan",
+   "pmid": "37564623",
+   "au": "Jørgensen",
+   "yr": 2023,
+   "im": "pyrocardan",
+   "co": "pyrocardan-copenhagen",
+   "n": 30,
+   "fu": 1.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     1.0,
+     90.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "39160423-pyrocardan",
+   "pmid": "39160423",
+   "au": "O'Halloran",
+   "yr": 2024,
+   "im": "pyrocardan",
+   "co": "pyrocardan-dublin",
+   "n": 40,
+   "fu": 2.5,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     2.5,
+     97.5,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "43039190-pyrocardan",
+   "pmid": "43039190",
+   "au": "Hodé",
+   "yr": 2026,
+   "im": "pyrocardan",
+   "co": "pyrocardan-nantes-z",
+   "n": 15,
+   "fu": 2.1,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     2.1,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "Z-deformity > 30° (2020–2024 patients)",
+   "src": "abstract"
+  },
+  {
+   "id": "25750903-pyrocardan",
+   "pmid": "25750903",
+   "au": "Odella",
+   "yr": 2014,
+   "im": "pyrocardan",
+   "co": "pyrocardan-milan",
+   "n": 25,
+   "fu": 1.0,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     1.0,
+     88.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "25750903-pyrodisk",
+   "pmid": "25750903",
+   "au": "Odella",
+   "yr": 2014,
+   "im": "pyrodisk",
+   "co": "pyrodisk-milan",
+   "n": 36,
+   "fu": 3.5,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     3.5,
+     97.22,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "25218138-pyrodisk",
+   "pmid": "25218138",
+   "au": "Barrera-Ochoa",
+   "yr": 2014,
+   "im": "pyrodisk",
+   "co": "pyrodisk-dexeus",
+   "n": 19,
+   "fu": 5.7,
+   "mn": 5,
+   "rev": 2,
+   "pts": [
+    [
+     5.0,
+     90.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "33191035-pyrodisk",
+   "pmid": "33191035",
+   "au": "van Laarhoven",
+   "yr": 2021,
+   "im": "pyrodisk",
+   "co": "pyrodisk-nl",
+   "n": 164,
+   "fu": 7.0,
+   "mn": 5,
+   "rev": null,
+   "pts": [
+    [
+     7.0,
+     91.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "cross-sectional",
+   "note": "mean follow-up 7 years (5–12) per the authors' technique paper; the same thumbs are reported by Ottenhoff 2023 and van Laarhoven 2024 (8 converted to LRTI)",
+   "src": "abstract"
+  },
+  {
+   "id": "24509425-pyrodisk",
+   "pmid": "24509425",
+   "au": "Mariconda",
+   "yr": 2014,
+   "im": "pyrodisk",
+   "co": "pyrodisk-naples",
+   "n": 27,
+   "fu": 2.8,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     2.8,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "the group's 8-year report (Smeraglia 2020, 46 thumbs) gives no revision count in the abstract",
+   "src": "abstract"
+  },
+  {
+   "id": "38642741-pyrodisk",
+   "pmid": "38642741",
+   "au": "Choupina",
+   "yr": 2024,
+   "im": "pyrodisk",
+   "co": "pyrodisk-gaia",
+   "n": 20,
+   "fu": 13.5,
+   "mn": 12,
+   "rev": 2,
+   "pts": [
+    [
+     13.5,
+     88.9,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "7 of 24 patients lost to follow-up",
+   "src": "abstract"
+  },
+  {
+   "id": "29475781-pyrodisk",
+   "pmid": "29475781",
+   "au": "Cuenca-Llavall",
+   "yr": 2018,
+   "im": "pyrodisk",
+   "co": "pyrodisk-corachan",
+   "n": 16,
+   "fu": 2.9,
+   "mn": null,
+   "rev": 6,
+   "pts": [
+    [
+     2.9,
+     62.5,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro comparative",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "27781988-pi2",
+   "pmid": "27781988",
+   "au": "Agout",
+   "yr": 2016,
+   "im": "pi2",
+   "co": "pi2-nantes",
+   "n": 42,
+   "fu": 10.5,
+   "mn": 10,
+   "rev": 0,
+   "pts": [
+    [
+     10.5,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "29 of 42 followed to 10 years; 2 dislocations not revised",
+   "src": "abstract"
+  },
+  {
+   "id": "27281160-pi2",
+   "pmid": "27281160",
+   "au": "van Aaken",
+   "yr": 2016,
+   "im": "pi2",
+   "co": "pi2-geneva",
+   "n": 45,
+   "fu": 2.4,
+   "mn": null,
+   "rev": 12,
+   "pts": [
+    [
+     2.4,
+     73.33,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "12 of 45 removed at a median of 10 months",
+   "src": "abstract"
+  },
+  {
+   "id": "22223584-pi2",
+   "pmid": "22223584",
+   "au": "Maru",
+   "yr": 2012,
+   "im": "pi2",
+   "co": "pi2-sunderland",
+   "n": 18,
+   "fu": 1.7,
+   "mn": null,
+   "rev": 6,
+   "pts": [
+    [
+     1.7,
+     66.67,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro comparative",
+   "note": "6 of 18 had further operations, mostly for dislocation or subluxation",
+   "src": "abstract"
+  },
+  {
+   "id": "19181221-pyrohemi",
+   "pmid": "19181221",
+   "au": "Martinez de Aragon",
+   "yr": 2009,
+   "im": "pyrohemi",
+   "co": "pyrohemi-mayo",
+   "n": 54,
+   "fu": 1.8,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     1.8,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "early Mayo cohort",
+   "src": "abstract",
+   "supersededBy": "43116339-pyrohemi"
+  },
+  {
+   "id": "43116339-pyrohemi",
+   "pmid": "43116339",
+   "au": "Rode",
+   "yr": 2026,
+   "im": "pyrohemi",
+   "co": "pyrohemi-mayo",
+   "n": 106,
+   "fu": 6.1,
+   "mn": 1,
+   "rev": null,
+   "pts": [
+    [
+     2.0,
+     85.0,
+     null,
+     null
+    ],
+    [
+     5.0,
+     81.0,
+     null,
+     null
+    ],
+    [
+     10.0,
+     81.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "implant removal 15/19/19% at 2/5/10 years (re-operation 18/21/21%); median follow-up 6.1 years; earlier report of this institution: Martinez de Aragon 2009",
+   "src": "abstract",
+   "also": [
+    "Martinez de Aragon 2009"
+   ]
+  },
+  {
+   "id": "30428807-pyrohemi",
+   "pmid": "30428807",
+   "au": "Caudwell",
+   "yr": 2018,
+   "im": "pyrohemi",
+   "co": "pyrohemi-geelong",
+   "n": null,
+   "fu": 6.5,
+   "mn": null,
+   "rev": null,
+   "pts": [],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "prosp",
+   "note": "under 65; one revision after trapezium fracture",
+   "src": "abstract",
+   "excluded": "count of thumbs not in abstract"
+  },
+  {
+   "id": "22585348-biopro",
+   "pmid": "22585348",
+   "au": "Pritchett",
+   "yr": 2012,
+   "im": "biopro",
+   "co": "biopro-seattle",
+   "n": 159,
+   "fu": 6.0,
+   "mn": 2.9,
+   "rev": null,
+   "pts": [
+    [
+     6.0,
+     94.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "implant designer's series (identified as BioPro by Evans 2025)",
+   "src": "abstract"
+  },
+  {
+   "id": "40487143-biopro",
+   "pmid": "40487143",
+   "au": "Evans",
+   "yr": 2025,
+   "im": "biopro",
+   "co": "biopro-cleveland",
+   "n": 34,
+   "fu": 12.0,
+   "mn": null,
+   "rev": null,
+   "pts": [
+    [
+     1.9,
+     38.5,
+     null,
+     null
+    ],
+    [
+     12.0,
+     32.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "km",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "16 of the first 26 thumbs revised within a mean 22.5 months; 23 of 34 (68%) failed by the final review at about 12 years",
+   "src": "full text"
+  },
+  {
+   "id": "37747076-biopro",
+   "pmid": "37747076",
+   "au": "Chung",
+   "yr": 2024,
+   "im": "biopro",
+   "co": "biopro-miami",
+   "n": 11,
+   "fu": 1.9,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     1.9,
+     90.91,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "BioPro modular press-fit hemiarthroplasty",
+   "src": "abstract"
+  },
+  {
+   "id": "12531675-swansonti",
+   "pmid": "12531675",
+   "au": "Phaltankar",
+   "yr": 2003,
+   "im": "swansonti",
+   "co": "swti-guildford",
+   "n": 19,
+   "fu": 2.8,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     2.8,
+     94.74,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "Swanson titanium hemiarthroplasty",
+   "src": "abstract"
+  },
+  {
+   "id": "16713839-swansonti",
+   "pmid": "16713839",
+   "au": "Naidu",
+   "yr": 2006,
+   "im": "swansonti",
+   "co": "swti-hershey",
+   "n": 50,
+   "fu": 2.0,
+   "mn": null,
+   "rev": 10,
+   "pts": [
+    [
+     2.0,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "titanium basal joint implant; 10 failed before 9 months",
+   "src": "abstract"
+  },
+  {
+   "id": "15781363-artelon",
+   "pmid": "15781363",
+   "au": "Nilsson",
+   "yr": 2005,
+   "im": "artelon",
+   "co": "artelon-pilot",
+   "n": 10,
+   "fu": 3.0,
+   "mn": null,
+   "rev": 0,
+   "pts": [
+    [
+     3.0,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "RCT pilot",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "20180717-artelon",
+   "pmid": "20180717",
+   "au": "Nilsson",
+   "yr": 2010,
+   "im": "artelon",
+   "co": "artelon-rct",
+   "n": 72,
+   "fu": 1.0,
+   "mn": null,
+   "rev": 6,
+   "pts": [
+    [
+     1.0,
+     91.67,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "RCT (multicentre)",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "19683881-artelon",
+   "pmid": "19683881",
+   "au": "Jörheim",
+   "yr": 2009,
+   "im": "artelon",
+   "co": "artelon-hassleholm",
+   "n": 13,
+   "fu": 1.1,
+   "mn": null,
+   "rev": 2,
+   "pts": [
+    [
+     1.1,
+     84.62,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "matched cohort",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "28975848-regjoint",
+   "pmid": "28975848",
+   "au": "Mattila",
+   "yr": 2018,
+   "im": "regjoint",
+   "co": "regjoint-helsinki-partial",
+   "n": 23,
+   "fu": 3.3,
+   "mn": null,
+   "rev": 3,
+   "pts": [
+    [
+     3.3,
+     86.96,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "after partial trapeziectomy; adverse tissue reactions",
+   "src": "abstract"
+  },
+  {
+   "id": "31722641-regjoint",
+   "pmid": "31722641",
+   "au": "Mattila",
+   "yr": 2020,
+   "im": "regjoint",
+   "co": "regjoint-helsinki-total",
+   "n": 38,
+   "fu": 2.75,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     2.75,
+     97.37,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "after total trapeziectomy; one revision scheduled; osteolysis in 24 on CT",
+   "src": "abstract"
+  },
+  {
+   "id": "40821165-regjoint",
+   "pmid": "40821165",
+   "au": "Faiz",
+   "yr": 2025,
+   "im": "regjoint",
+   "co": "regjoint-warwick",
+   "n": 25,
+   "fu": 3.5,
+   "mn": 2,
+   "rev": 0,
+   "pts": [
+    [
+     3.5,
+     100.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "26050205-tiein",
+   "pmid": "26050205",
+   "au": "Avisar",
+   "yr": 2015,
+   "im": "tiein",
+   "co": "tiein-zerifin",
+   "n": 28,
+   "fu": 1.5,
+   "mn": 1,
+   "rev": 2,
+   "pts": [
+    [
+     1.5,
+     92.86,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "with Weilby FCR sling; 2 removed for dislocation",
+   "src": "abstract"
+  },
+  {
+   "id": "12015714-silicone",
+   "pmid": "12015714",
+   "au": "Bezwada",
+   "yr": 2002,
+   "im": "silicone",
+   "co": "silicone-philadelphia",
+   "n": 62,
+   "fu": 16.4,
+   "mn": 10,
+   "rev": 4,
+   "pts": [
+    [
+     16.4,
+     93.55,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "62 of 90 implants followed; 6% implant fracture needing revision; osteoarthritis and inflammatory arthritis",
+   "src": "abstract"
+  },
+  {
+   "id": "12691346-silicone",
+   "pmid": "12691346",
+   "au": "MacDermid",
+   "yr": 2003,
+   "im": "silicone",
+   "co": "silicone-london-on",
+   "n": 30,
+   "fu": 6.5,
+   "mn": null,
+   "rev": 6,
+   "pts": [
+    [
+     6.5,
+     80.0,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "26 patients; 6 revisions (20%)",
+   "src": "abstract"
+  },
+  {
+   "id": "22072464-silicone",
+   "pmid": "22072464",
+   "au": "Jewell",
+   "yr": 2011,
+   "im": "silicone",
+   "co": "silicone-redditch",
+   "n": 86,
+   "fu": 3.8,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     3.8,
+     98.84,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "",
+   "src": "abstract"
+  },
+  {
+   "id": "11023051-silicone",
+   "pmid": "11023051",
+   "au": "Oka",
+   "yr": 2000,
+   "im": "silicone",
+   "co": "silicone-tokai",
+   "n": 16,
+   "fu": 4.5,
+   "mn": null,
+   "rev": 1,
+   "pts": [
+    [
+     4.5,
+     93.75,
+     null,
+     null
+    ]
+   ],
+   "kind": "crude",
+   "dx": "OA",
+   "ds": "retro",
+   "note": "Ashworth silastic interposition",
+   "src": "abstract"
+  }
+ ],
+ "excluded": [
+  [
+   "41020960",
+   "Frittella 2025",
+   "119 TOUCH and 31 MAÏA dual-mobility prostheses reported together (97.9% at 2 years)"
+  ],
+  [
+   "39812842",
+   "Jurča 2025",
+   "ELiS, Ivory and TOUCH (136 prostheses) with 5 revisions not split by implant"
+  ],
+  [
+   "38202128",
+   "Farkash 2023",
+   "two modern designs, 381 patients, 11 failures not split by implant"
+  ],
+  [
+   "43076825",
+   "Micicoi 2026 / Pradel 2026",
+   "390 single- and dual-mobility prostheses together (95% at 5 years)"
+  ],
+  [
+   "39610574",
+   "Brancik 2024",
+   "two implant types together"
+  ],
+  [
+   "41736446",
+   "Qiao 2026",
+   "TOUCH in Singapore: follow-up length not reported in the abstract"
+  ],
+  [
+   "41784118",
+   "Novikova 2026",
+   "Stablyx hemiarthroplasty: higher revision than soft-tissue procedures but no revision count in the abstract"
+  ],
+  [
+   "30246549",
+   "Dreant 2019",
+   "Moovis: revisions not reported"
+  ],
+  [
+   "37482747",
+   "Guzzini 2024 / 2026",
+   "TOUCH trial and cup-geometry series: revisions not counted"
+  ],
+  [
+   "38988723",
+   "Falkner 2024",
+   "TOUCH arm overlaps the 2023 series; no revision count"
+  ],
+  [
+   "41574161",
+   "Geuskens 2026 / Lemaître 2026 / Raskin 2025",
+   "single vs dual mobility comparisons without survival by implant"
+  ],
+  [
+   "16928416",
+   "Regnard 2006",
+   "Elektra (100): revisions not counted in the abstract"
+  ],
+  [
+   "20346724",
+   "Guardia 2010",
+   "Roseland: revisions not counted"
+  ],
+  [
+   "17389824",
+   "Condamine 2007",
+   "metacarpal resurfacing hemi-implant: no revision figure"
+  ],
+  [
+   "25143644",
+   "Chug 2014",
+   "implant not named"
+  ],
+  [
+   "17145380",
+   "Badia 2006",
+   "cemented total implant not named in the abstract"
+  ],
+  [
+   "10048522",
+   "Hannula 1999",
+   "cementless ball-and-socket implant not named"
+  ],
+  [
+   "9453742",
+   "Ledoux 1997",
+   "multicentre failure review without follow-up length"
+  ],
+  [
+   "1544976",
+   "Nicholas 1992",
+   "de la Caffinière: follow-up length not reported"
+  ],
+  [
+   "15055313",
+   "De Smet 2004",
+   "de la Caffinière: loosening but no revision count"
+  ],
+  [
+   "33709820",
+   "Kirkeby 2021",
+   "Danish centre, several implants together (5 revisions/100 person-years)"
+  ],
+  [
+   "34233971",
+   "Lane 2021",
+   "English national data by procedure type, not implant"
+  ],
+  [
+   "28774180",
+   "Wilkens 2017",
+   "all CMC arthroplasty types together"
+  ],
+  [
+   "30931687",
+   "Mattila 2019",
+   "Finnish revision series, mostly soft-tissue arthroplasty"
+  ],
+  [
+   "32106759",
+   "Smeraglia 2020",
+   "PyroDisk 8-year series: no revision count in the abstract"
+  ],
+  [
+   "31428645",
+   "Oh 2019",
+   "PyroDisk: no revision count"
+  ],
+  [
+   "23845585",
+   "Blount 2013",
+   "Artelon: 12 of 32 explanted, follow-up length not given"
+  ],
+  [
+   "23204961",
+   "Bell 2011",
+   "Artelon: no revision figure"
+  ],
+  [
+   "34673276",
+   "Dietrich 2022",
+   "RegJoint: no revision figure"
+  ],
+  [
+   "40886065",
+   "Tiihonen 2026",
+   "RegJoint in inflammatory arthritis: no revision figure"
+  ],
+  [
+   "31707057",
+   "Kennedy 2020",
+   "RegJoint: no revision figure"
+  ],
+  [
+   "25706174",
+   "Zschöck-Holle 2015",
+   "silicone trapezium: no revision figure"
+  ],
+  [
+   "31272202",
+   "Tchurukdichian 2021",
+   "dual-mobility series (200, 97% at 4 years): implant not named in the abstract and full text unavailable"
+  ],
+  [
+   "34575201",
+   "Froschauer 2021",
+   "superseded by the same surgeon's 2026 series"
+  ],
+  [
+   "20224742",
+   "Zollinger 2010",
+   "implant not named"
+  ],
+  [
+   "28481387",
+   "Robles-Molina 2017",
+   "ARPE vs LRTI: no revision count"
+  ]
+ ]
+}

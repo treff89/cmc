@@ -13,6 +13,7 @@ import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
 import { cupProudDefault, PLAN_RULES } from '../cmc/plan.js';
 import { rotAxis, mvec, unit as vunit } from '../cmc/vec.js';
+import { mountSurvival } from './survival.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -35,6 +36,29 @@ const st = {
   functional: { ...ROM_DEFAULTS.functional }, view: 'plan', tool: null, brushR: 2, pickBones: false,
   xr: null, pendingPlan: null, scan: null,
 };
+
+// ───────────────────────── implant survival page ─────────────────────────
+let survival = null, survivalFrom = null;
+function showSurvival(on) {
+  const page = $('#survival');
+  if (on && page.hidden) {
+    if (!survival) survival = mountSurvival($('#survival-root'));
+    survivalFrom = !$('#app').hidden ? 'app' : 'intro';
+    $('#intro').hidden = true; $('#app').hidden = true; document.body.classList.remove('app');
+    page.hidden = false; $('#btn-survival').setAttribute('aria-pressed', 'true');
+    if (location.hash !== '#survival') history.replaceState(null, '', '#survival');
+    scrollTo(0, 0);
+  } else if (!on && !page.hidden) {
+    survival?.hide();
+    page.hidden = true; $('#btn-survival').setAttribute('aria-pressed', 'false');
+    if (survivalFrom === 'app') { $('#app').hidden = false; document.body.classList.add('app'); } else $('#intro').hidden = false;
+    if (location.hash === '#survival') history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+$('#btn-survival').addEventListener('click', () => showSurvival($('#survival').hidden));
+$('#btn-survival-back').addEventListener('click', () => showSurvival(false));
+addEventListener('hashchange', () => showSurvival(location.hash === '#survival'));
+if (location.hash === '#survival') showSurvival(true);
 
 // ───────────────────────── intro: files ─────────────────────────
 const drop = $('#drop');
