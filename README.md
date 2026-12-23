@@ -229,4 +229,4 @@ npm run build   # dist/ (deployed to GitHub Pages by the workflow)
 
 ## Licence
 
-MIT. Third-party: three.js (MIT), Cornerstone codecs (MIT/BSD).
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Third-party parts keep their own licences: three.js (MIT), Cornerstone codecs (MIT/BSD).
