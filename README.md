@@ -185,6 +185,11 @@ On simulated radiographs the true PAST is known. 64 films (37 AP of the thumb, 2
 - 65 real wrist radiographs of GRAZPEDWRI-DX (children and adolescents, no reference measurements): the marks lie on the joint surfaces by eye in all of them except one wrist with destroyed carpal bones, which the app marks as uncertain. Moving both clicks by up to 2 mm turned the PAST by a median 0.4°, by 1–2° at the 90th percentile and by less than 3° in every film.
 - The 15 films used earlier (8 pre-op views of cases 1–3, 7 figures from papers) are harder: laterals, plates, printed letters. There the PAST turns by a median 1.3° and by 9° at the 90th percentile, and 6 of the 15 are marked as uncertain.
 - 40 thumbs from 20 hand films of NHANES III (US National Center for Health Statistics; adults of 60 and over, several with thumb-base arthritis), drawn at random: all 40 were planned. The PAST line was a median 4.5° from a line marked by eye beforehand, within 10° in 36 of 40, and 18° at worst; part of that is the curve of the surface, which has no single angle. In subluxed, arthritic joints the **distal** surface came out up to 25° too steep. It sets where the cup is centred, not its tilt, so check it there.
+- 266 whole-hand films of the RAM-H1200 test set (adults with rheumatoid arthritis, four Japanese hospitals, every bone outlined; Yang 2026, [arXiv 2605.05616](https://arxiv.org/abs/2605.05616), CC BY-NC-SA 4.0, used for testing only): all 266 were planned from two clicks up to 2 mm off.
+  - The cup was a median 4.6° from the PAST taken from the outlines, 11° at the 90th percentile, within 10° in 234 (88%) and 22° at worst.
+  - The stem ran a median 0.5 mm from the middle of the bone, 0.8 mm at the 90th percentile.
+  - About 4° of this is a constant lean of the reference: the outline includes the rim of the trapezium that overlaps the scaphoid. On the simulated films, where the surface is known in 3D, there is no such lean.
+  - Only 4 films were marked as uncertain, and only 1 of the 32 that were more than 10° off. The absence of a warning does not mean that the PAST line is right.
 - These films showed that about one in ten ordinary radiographs had been taken for a negative. The networks now decide that.
 - The networks learned from ten patients only. Severe collapse, metal and an excised trapezium were not among them.
 
