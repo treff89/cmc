@@ -229,3 +229,22 @@ body.app main { height: 100%; min-height: 0; overflow: hidden; }
   .sv-list { position: static; max-height: 320px; }
   .survival-page { padding: 16px 12px 30px; }
 }
+
+/* X-ray view: next step on the image, zoom and contrast tools */
+#xr-hud button { pointer-events: auto; }
+#xr-hud { max-width: min(420px, calc(100% - 24px)); display: grid; gap: 5px; }
+#xr-hud .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tool-range { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.tool-range input { width: 84px; accent-color: var(--accent); }
+#xr-hud:empty { display: none; }
+.fold > summary { cursor: pointer; display: flex; align-items: center; gap: 10px; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: "›"; color: var(--faint); font-size: 17px; line-height: 1; transition: transform .12s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold[open] > summary { margin-bottom: 8px; }
+.pick-over { position: fixed; inset: 4vh 4vw auto; max-height: 92vh; overflow: auto; z-index: 30; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .6); }
+.glance .gl { display: grid; grid-template-columns: 12px 1fr auto; gap: 9px; align-items: center; font-size: 13.5px; padding: 2px 0; }
+.glance .gl .k { color: var(--muted); } .glance .gl .v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.glance .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
+.glance .warn .dot { background: var(--warn); border-radius: 2px; } .glance .bad .dot { background: var(--err); border-radius: 0; transform: rotate(45deg); }
+.glance .glw { margin-top: 8px; } .glance .glw summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 6px; }

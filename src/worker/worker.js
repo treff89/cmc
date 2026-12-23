@@ -3,6 +3,7 @@
 // main -> worker
 //   {type:'scan', files}                 -> {type:'scanned', result}            (CT series + radiographs found)
 //   {type:'analyze', seriesId, ids?}     -> {type:'analyzed', payload}          (bones, anatomy, automatic plan)
+//   {type:'xrassist', image?, pts, mm}   -> {type:'xrassist', result}           (radiograph landmarks; image once per film)
 //   {type:'evaluate', plan, rom?}        -> {type:'evaluated', payload}         (measurements + resected meshes)
 //   {type:'rom', plan, functional}       -> {type:'rom', payload}
 //   {type:'trim', plan, functional}      -> {type:'trimmed', payload}            (bone to remove: auto osteophyte trim)
@@ -26,19 +27,19 @@ import { drr } from '../cmc/drr.js';
 import { planSections, cortexExits } from '../cmc/sections.js';
 import { boneQuality } from '../cmc/bonequality.js';
 import { apPose, AP_DEFAULTS } from '../cmc/apview.js';
-import { focusVolume } from '../core/focus.js';
-import { findROI } from '../core/resample.js';
-import { indexToWorld, worldToIndex, len3 } from '../core/affine.js';
+import { largeScanPreview, cropAt } from '../cmc/preview.js';
+import { removeTable } from '../core/table.js';
+import { indexToWorld, worldToIndex } from '../core/affine.js';
+import { prepImage, xrAssist } from '../cmc/xrauto.js';
+import { decodeNets } from '../cmc/xrnet.js';
+import NET_WEIGHTS from '../cmc/xrnet-weights.js';
 
-// A bony region longer than BIG_LONG_MM, or wider than BIG_WIDE_MM in a second direction, is more than one hand/wrist
-// (a hand with spread fingers reaches ~210 x 60 x 120 mm): ask where the thumb is.
-const BIG_LONG_MM = 260, BIG_WIDE_MM = 190;
-const CROP_MM = 150;
 
 setWasmBinaries({ charls: charlsWasm, openjpeg: openjpegWasm });
 
 const loader = new StudyLoader();
 let seriesInfo = [];
+let film = null, net = null; // radiograph being templated (prepared), landmark network (decoded on first use)
 let S = null; // current case: { seg, id, art, canal, ctx, solids, labelsOrig }
 const post = (m, t) => self.postMessage(m, t || []);
 const progress = (fraction, label) => post({ type: 'progress', fraction, label });
@@ -53,6 +54,7 @@ self.onmessage = async (ev) => {
       if (m.reset && S.fusion) S.fusion.ost = null; // back to the automatic cut
       await fusionPlan({ m1: S.fusion && S.fusion.block }, 0, { ost: m.reset ? null : m.ost, plan: m.plan });
     }
+    else if (m.type === 'repick') { if (pending) askThumb(true); }
     else if (m.type === 'reidentify') await reidentify(m.ids || {});
     else if (m.type === 'evaluate') evaluate(m.plan, m.seq);
     else if (m.type === 'rom') rom(m.plan, m.functional, m.seq);
@@ -60,6 +62,7 @@ self.onmessage = async (ev) => {
     else if (m.type === 'pose') pose(m.plan, m.ra, m.pa, m.seq);
     else if (m.type === 'auto') post({ type: 'auto', plan: autoPlan(S.ctx, m.system, { lengthTarget: m.lengthTarget }) });
     else if (m.type === 'xray') await xray(m.id);
+    else if (m.type === 'xrassist') landmarks(m);
     else if (m.type === 'apview') await apViewMsg(m.view || AP_DEFAULTS);
   } catch (e) {
     post({ type: 'error', message: (e && e.message) || String(e), during: m.type });
@@ -78,44 +81,65 @@ async function scan(files) {
   }
 }
 
+/** Landmarks of the radiograph from the two M1 points. */
+function landmarks(m) {
+  try {
+    if (m.image) film = prepImage(m.image);
+    net = net || decodeNets(NET_WEIGHTS);
+    post({ type: 'xrassist', seq: m.seq, result: xrAssist(film.f, m.pts, m.mm, { snap: m.snap, keep: new Set(m.keep), inverted: m.inverted, net }) });
+  } catch (e) { post({ type: 'xrassist', seq: m.seq, error: e.message }); }
+}
+
 async function xray(id) {
   progress(0.3, 'Decoding the radiograph');
   const x = await loader.readXray(id);
   post({ type: 'xray', payload: x }, [x.gray.buffer, x.raw.buffer]);
 }
 
-let pending = null; // { seriesId, vol, preview } while the user picks the thumb on a large scan
+// { seriesId, vol, preview, opts, pick }: a large scan, while and after the user picks the thumb. Kept (up to 700 MB) so that the
+// other thumb, a better click or a re-plan with other options does not need the files again
+let pending = null;
+const KEEP_BYTES = 7e8;
 
 async function analyze(seriesId, ids, pick, opts = {}) {
-  if (pick == null && pending && pending.opts) opts = pending.opts;
+  const again = pending && pending.seriesId === seriesId ? pending : null;
+  if (again && pick) opts = again.opts || opts; // the options ticked on the first page
+  if (again && !pick) pick = again.pick || null; // same thumb, other options (fusion takedown, remove metal)
   const info = seriesInfo.find((s) => s.id === seriesId);
   let vol;
-  if (pending && pending.seriesId === seriesId) vol = pending.vol;
+  if (again) vol = again.vol;
   else {
     progress(0.01, 'Decoding images');
     vol = await loader.buildVolume(seriesId, (p) => progress(0.15 * (p.total ? p.done / p.total : 0), 'Decoding images'));
+    removeTable(vol); // the scanner table is as dense as bone
     await tick();
   }
   let crop = null;
-  if (pick && pending && pending.preview) {
-    const c = pending.preview.toWorld(pick[0], pick[1]);
-    crop = { min: c.map((x) => x - CROP_MM / 2), max: c.map((x) => x + CROP_MM / 2) };
+  if (pick && again) {
+    crop = cropAt(again.preview, pick[0], pick[1]);
   } else if (!pick) {
     const preview = largeScanPreview(vol);
     if (preview) {
       pending = { seriesId, vol, preview, opts };
-      post({ type: 'pickThumb', seriesId, image: { w: preview.w, h: preview.h, gray: preview.gray }, extentMm: preview.extentMm });
+      askThumb();
       return;
     }
   }
-  pending = null;
-  if (pick && pending && pending.opts) opts = pending.opts;
+  pending = again && vol.data.byteLength <= KEEP_BYTES ? { ...again, opts, pick } : null;
   const segOpts = { ...(crop ? { crop } : {}), removeMetal: !!opts.removeMetal, fusion: !!opts.fusion };
   const seg = await segmentHand(vol, segOpts, (f, l) => progress(0.15 + 0.6 * f, l || 'Segmenting bones'));
+  if (crop && crop.near) seg.near0 = crop.near; // the clicked thumb base also tells which ray is the thumb
   seg.labelsOrig = seg.labels.slice();
   seg.bonesOrig = seg.bones.slice();
-  S = { seg, info, opts };
+  seg.uncut = { labels: seg.labelsOrig, bones: seg.bonesOrig }; // before identifyBones frees stuck bones (a fused thumb must stay whole)
+  S = { seg, info, opts, canRepick: !!pending };
   await identifyAndPlan(ids, 0.75);
+}
+
+/** Show the bone projection of a large scan and wait for a click on the thumb base (again = from the plan view). */
+function askThumb(again = false) {
+  const { seriesId, preview, pick } = pending;
+  post({ type: 'pickThumb', seriesId, again, last: pick || null, image: { w: preview.w, h: preview.h, gray: preview.gray }, extentMm: preview.extentMm });
 }
 
 async function reidentify(ids) {
@@ -136,6 +160,7 @@ async function fusionPlan(ids, p0, keep = null) {
   const { seg } = S;
   progress(p0 + 0.02, keep ? 'Cutting the osteotomy' : 'Finding the fused thumb block');
   await tick();
+  if (seg.uncut) { if (seg.labelsOrig !== seg.uncut.labels) S.contactsOrig = null; seg.labelsOrig = seg.uncut.labels; seg.bonesOrig = seg.uncut.bones; }
   seg.labels = seg.labelsOrig.slice();
   seg.bones = seg.bonesOrig.slice();
   delete seg._boxes;
@@ -146,7 +171,7 @@ async function fusionPlan(ids, p0, keep = null) {
     block = id0.ids && id0.ids.m1;
     if (!block) {
       const meshes = await allMeshes(seg, null, p0);
-      post({ type: 'analyzed', payload: { ok: false, fusion: true, warnings: ['The fused thumb block was not found. Click it in the 3D view and choose "This is the fused thumb (M1 + trapezium)".', ...(id0.warnings || [])], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+      post({ type: 'analyzed', payload: { ok: false, canRepick: S.canRepick, fusion: true, warnings: ['The fused thumb block was not found. Click it in the 3D view and choose "This is the fused thumb (M1 + trapezium)".', ...(id0.warnings || [])], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
       return;
     }
   }
@@ -180,17 +205,17 @@ async function fusionPlan(ids, p0, keep = null) {
     // first at the old joint line square to the M1 shaft, to find the PAST; then tilt the trapezium cut toward it
     ost = { p: def.p, n: def.n, gap: 0, pastW: 0 };
     cut = cutAt(ost);
-    const past = cut.id.ok ? articularAnatomy(seg, cut.id).past : null;
+    const past = cut.id.ok ? articularAnatomy(seg, cut.id, { fusion: true }).past : null;
     if (past) { ost = tiltToPast(ost, past.n, FUSION_RULES.cutPastWeight); cut = cutAt(ost); }
   }
   const { sp, id } = cut;
   S.fusion = { block, trapLabel, ost, def, frame: { base: frame.base, axis: frame.axis, length: frame.length, area: frame.area }, waferVoxels: sp.wafer, waferMm3: sp.waferVoxels * seg.grid.voxel ** 3, trapMm3: sp.trapVoxels * seg.grid.voxel ** 3, m1Mm3: sp.m1Voxels * seg.grid.voxel ** 3 };
   if (!id.ok) {
     const meshes = await allMeshes(seg, null, p0);
-    post({ type: 'analyzed', payload: { ok: false, fusion: true, warnings: [...id.warnings, 'Check the osteotomy level, or click the fused block and choose "This is the fused thumb".'], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
+    post({ type: 'analyzed', payload: { ok: false, canRepick: S.canRepick, fusion: true, warnings: [...id.warnings, 'Check the osteotomy level, or click the fused block and choose "This is the fused thumb".'], meshes: meshes.list, bones: boneList(seg, null) } }, meshes.transfer);
     return;
   }
-  const art = articularAnatomy(seg, id);
+  const art = articularAnatomy(seg, id, { fusion: true });
   // the osteotomy faces are the joint surfaces now
   const faces = osteotomyFaces(seg.labels, seg.grid, id.ids, ost);
   if (faces.dast) art.dast = faces.dast;
@@ -216,7 +241,7 @@ async function fusionPlan(ids, p0, keep = null) {
   if (image) transfer.push(image.gray.buffer);
   post({
     type: 'analyzed',
-    payload: {
+    payload: { canRepick: S.canRepick,
       ok: true, keep: !!keep, warnings: [...id.warnings, ...art.warnings], bones: boneList(seg, id), meshes: meshes.list,
       ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
@@ -307,7 +332,7 @@ async function identifyAndPlan(ids, p0) {
   if (!id.ok) {
     // still show the bones so the user can pick M1 and the trapezium by hand
     const meshes = await allMeshes(seg, null, p0);
-    post({ type: 'analyzed', payload: { ok: false, warnings: id.warnings, meshes: meshes.list, bones: boneList(seg, null), metal: metalSummary(), fusionHint: fusionHint(seg, null) } }, meshes.transfer);
+    post({ type: 'analyzed', payload: { ok: false, canRepick: S.canRepick, warnings: id.warnings, meshes: meshes.list, bones: boneList(seg, null), metal: metalSummary(), fusionHint: fusionHint(seg, null) } }, meshes.transfer);
     return;
   }
   const art = articularAnatomy(seg, id);
@@ -323,7 +348,7 @@ async function identifyAndPlan(ids, p0) {
   if (image) transfer.push(image.gray.buffer);
   post({
     type: 'analyzed',
-    payload: {
+    payload: { canRepick: S.canRepick,
       ok: true, warnings: [...id.warnings, ...art.warnings], bones: boneList(seg, id), meshes: meshes.list,
       ids: id.ids, side: id.side, thumbChain: thumbChain(seg, id), frame: id.frame, M1: strip(id.M1), M2: id.M2 && strip(id.M2),
       anatomy: { ...anatomySummary(art), stt: sttPoint(id, art) }, canal: { wDir: canal.wDir, dDir: canal.dDir, cortHU: canal.cortHU, sections: canal.sections.map((s) => ({ t: s.t, ok: s.ok, outer: s.outer && { w: s.outer.w, d: s.outer.d }, canal: s.canal && { w: s.canal.w, d: s.canal.d } })) },
@@ -426,6 +451,7 @@ function anatomySummary(art) {
   const pl = (p) => p && { c: p.c, n: p.n, radius: p.radius, n0: p.n0 };
   return {
     dast: pl(art.dast), past: pl(art.past), m1base: pl(art.m1base), trast: pl(art.trast), m2facet: pl(art.m2facet),
+    pastEstimated: !!(art.past && art.past.estimated), pastDastDeg: art.pastDastDeg, trapHeightMm: art.trapHeightMm,
     trastAngle: art.trastAngle, m2facetMm: art.m2facetMm, trapeziumSize: art.trapeziumSize,
     jointGapMm: art.jointGapMm, subluxationMm: art.subluxationMm, subluxationPct: art.subluxationPct, subluxationDir: art.subluxationDir,
   };
@@ -573,47 +599,3 @@ function trim(plan, functional, labels) {
 
 const labelAt = (p) => S.ctx.S.label(p);
 
-/**
- * Scans covering much more than one hand (both hands, a whole arm, a PET/CT) are slow to segment and can hold two
- * thumbs. Returns a bone projection along the thinnest axis of the bony region for the user to click the thumb base on,
- * or null when the scan is hand-sized.
- */
-function largeScanPreview(vol) {
-  const sp = [len3(vol.stepX), len3(vol.stepY), len3(vol.stepZ)];
-  let roi;
-  try { const f = focusVolume(vol, { focus: false }); roi = f.active ? f.roi : findROI(vol, 200, 3); } catch { roi = findROI(vol, 200, 3); }
-  if (!roi || !roi.min) return null;
-  const ext = [0, 1, 2].map((a) => (roi.max[a] - roi.min[a] + 1) * sp[a]);
-  const srt = [...ext].sort((a, b) => b - a);
-  if (srt[0] <= BIG_LONG_MM && srt[1] <= BIG_WIDE_MM) return null;
-  const ax = ext.indexOf(Math.min(...ext)), [ia, ib] = [0, 1, 2].filter((a) => a !== ax);
-  const lenA = roi.max[ia] - roi.min[ia] + 1, lenB = roi.max[ib] - roi.min[ib] + 1;
-  const mmA = lenA * sp[ia], mmB = lenB * sp[ib], px = Math.max(mmA, mmB) / 600; // ~600 px on the long side
-  const w = Math.max(1, Math.round(mmA / px)), h = Math.max(1, Math.round(mmB / px));
-  const gray = new Uint8ClampedArray(w * h), depth = new Int32Array(w * h);
-  const [nx, ny] = vol.dims, data = vol.data;
-  const idx = [0, 0, 0];
-  for (let y = 0; y < h; y++) {
-    idx[ib] = roi.min[ib] + Math.min(lenB - 1, Math.floor(((h - 1 - y) + 0.5) * px / sp[ib])); // larger index at the top
-    for (let x = 0; x < w; x++) {
-      idx[ia] = roi.min[ia] + Math.min(lenA - 1, Math.floor((x + 0.5) * px / sp[ia]));
-      let best = -32768, at = roi.min[ax];
-      for (let k = roi.min[ax]; k <= roi.max[ax]; k++) {
-        idx[ax] = k;
-        const v = data[idx[0] + nx * (idx[1] + ny * idx[2])];
-        if (v > best) { best = v; at = k; }
-      }
-      gray[y * w + x] = Math.max(0, Math.min(255, ((best - 100) / 1200) * 255));
-      depth[y * w + x] = at;
-    }
-  }
-  const toWorld = (x, y) => {
-    const xi = Math.max(0, Math.min(w - 1, Math.round(x))), yi = Math.max(0, Math.min(h - 1, Math.round(y)));
-    const q = [0, 0, 0];
-    q[ia] = roi.min[ia] + (xi + 0.5) * px / sp[ia];
-    q[ib] = roi.min[ib] + ((h - 1 - yi) + 0.5) * px / sp[ib];
-    q[ax] = depth[yi * w + xi];
-    return indexToWorld(vol, q[0], q[1], q[2]);
-  };
-  return { w, h, gray, toWorld, extentMm: ext.map((e) => Math.round(e)) };
-}

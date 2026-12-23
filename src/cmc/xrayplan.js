@@ -12,7 +12,11 @@ export const XR_LANDMARKS = [
   { key: 'canalU', label: 'M1 canal — the opposite endosteal border, same level', short: 'canal', color: '#9ad0ff' },
   { key: 'dastR', label: 'Trapezium distal surface — radial edge', short: 'DAST', color: '#f0c27a' },
   { key: 'dastU', label: 'Trapezium distal surface — ulnar edge', short: 'DAST', color: '#f0c27a' },
-  { key: 'stt', label: 'Scaphotrapezial joint — centre (proximal surface of the trapezium)', short: 'STT', color: '#d6d38a' },
+  { key: 'pastR', label: 'Trapezium proximal surface (PAST) — radial edge', short: 'PAST', color: '#ff9f43' },
+  { key: 'pastU', label: 'Trapezium proximal surface (PAST) — ulnar edge', short: 'PAST', color: '#ff9f43' },
+  { key: 'canalP', label: 'M1 canal axis — centre of the canal near the base', short: 'canal axis', color: '#5fd7d7', optional: true },
+  { key: 'canalD', label: 'M1 canal axis — centre of the canal in the distal shaft', short: 'canal axis', color: '#5fd7d7', optional: true },
+  { key: 'stt', label: 'Scaphotrapezial joint — centre (only when the PAST edges cannot be seen)', short: 'STT', color: '#d6d38a', optional: true },
   { key: 'm2base', label: 'M2 base — proximal end', short: 'M2 base', color: '#b8d9a8', optional: true },
   { key: 'm2head', label: 'M2 head — distal end', short: 'M2 head', color: '#b8d9a8', optional: true },
   { key: 'arch1', label: 'Arch: M2 radial border, mid-shaft', short: 'arch', color: '#ff9bd2', optional: true },
@@ -52,7 +56,7 @@ export const XR_CUT_MM = 5;
 /** Default settings for a system. */
 export function xrDefaults(system = 'touch') {
   const sys = SYSTEMS[system];
-  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: XR_CUT_MM, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, autoStem: true, lengthTarget: 0, magnification: XR_MAGNIFICATION };
+  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: XR_CUT_MM, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, stemShift: 0, stemTilt: 0, autoStem: true, lengthTarget: 0, magnification: XR_MAGNIFICATION };
 }
 
 /**
@@ -66,8 +70,9 @@ export function xrLength(pts, mmPerPx, lengthening = 0) {
   const B = P('m1base'), Hd = P('m1head'), u = unit(sub(Hd, B));
   // Ledoux ratio and the M1-M2 arch
   let ledoux = null;
-  if (pts.stt && pts.m2base && pts.m2head) {
-    const col = len(sub(Hd, P('stt'))), m2 = len(sub(P('m2head'), P('m2base')));
+  const stt = pts.pastR && pts.pastU ? mul(add(P('pastR'), P('pastU')), 0.5) : P('stt');
+  if (stt && pts.m2base && pts.m2head) {
+    const col = len(sub(Hd, stt)), m2 = len(sub(P('m2head'), P('m2base')));
     ledoux = { columnMm: col, m2Mm: m2, ratio: col / m2, ratioPost: (col + lengthening) / m2 };
   }
   let arch = null;
@@ -94,27 +99,40 @@ export function xrPlan(pts, mmPerPx, st) {
   const B = P('m1base'), Hd = P('m1head');
   const u = unit(sub(Hd, B)); // distal along M1
   const Dr = P('dastR'), Du = P('dastU'), D = mul(add(Dr, Du), 0.5);
-  let n = unit(perp(sub(Du, Dr)));
-  if (dot(n, sub(B, D)) < 0) n = mul(n, -1); // out of the trapezium toward M1
+  const wD = len(sub(Du, Dr));
+  const toward = (v, from) => (dot(v, sub(B, from)) < 0 ? mul(v, -1) : v); // out of the trapezium toward M1
+  const nD = toward(unit(perp(sub(Du, Dr))), D);
+  // the cup sits parallel to the PAST (Brauns 2019, Knappe 2024, Athlani 2026), as in the CT planner; the distal surface,
+  // worn and sloped by arthritis, only stands in for it when the PAST is not marked
+  const Pr = P('pastR'), Pu = P('pastU'), hasPast = !!(Pr && Pu && len(sub(Pr, Pu)) > 2);
+  const nP = hasPast ? toward(unit(perp(sub(Pu, Pr))), mul(add(Pr, Pu), 0.5)) : null;
+  const n = nP || nD;
   const a = unit(rot(n, st.cupTilt || 0));
   const ta = perp(a);
   const cup = cupOf(sys, st.cup), stemSel = stemOf(sys, st.stem), neck = neckOf(sys, st.neck);
   // trapezial cut `cupDepth` below the distal surface line; the cup rim stands `cupProud` above the cut
-  const cut = add(add(D, mul(a, -(st.cupDepth || 0))), mul(ta, st.cupShift || 0));
+  // a surface sloped against the cup: the cut starts from its low side (same 30th-percentile rule as the CT planner)
+  const hRef = -(0.5 - PLAN_RULES.cupLevelPct) * wD * Math.abs(dot(unit(sub(Du, Dr)), a));
+  const cut = add(add(D, mul(a, hRef - (st.cupDepth || 0))), mul(ta, st.cupShift || 0));
   const rim = add(cut, mul(a, st.cupProud || 0));
   const C = sub(rim, mul(a, val(sys.innerCentreDepth) || 0));
   const prof = cupProfile(sys, cup);
   const cupPoly = [...prof.map(([r, z]) => add(add(rim, mul(ta, r)), mul(a, z))), ...prof.slice().reverse().map(([r, z]) => add(add(rim, mul(ta, -r)), mul(a, z)))];
-  // stem sizing from the canal width at the isthmus
-  const Tc = add(B, mul(u, st.cutMm)); // M1 cut face
-  const T = sub(Tc, mul(u, st.stemProud || 0)); // stem top (neck seat), proud of the cut
+  // stem axis: the canal's centreline when it is known, else through the middle of the canal walls parallel to the M1 axis
+  const cP = P('canalP'), cD = P('canalD'), mW = pts.canalR && pts.canalU ? mul(add(P('canalR'), P('canalU')), 0.5) : null;
+  const hasAxis = !!(cP && cD && dot(sub(cD, cP), u) > 5);
+  const us0 = hasAxis ? unit(sub(cD, cP)) : u, thr = hasAxis ? cP : mW || B;
+  const us = unit(rot(us0, st.stemTilt || 0));
+  const cutP = add(B, mul(u, st.cutMm)); // the M1 cut, square to the M1 axis
+  const Tc = add(add(thr, mul(us0, dot(sub(cutP, thr), u) / dot(us0, u))), mul(perp(u), st.stemShift || 0)); // stem axis at the cut face
+  const T = sub(Tc, mul(us, st.stemProud || 0)); // stem top (neck seat), proud of the cut
   const fits = [];
   let canal = null;
   if (pts.canalR && pts.canalU) {
     const c1 = P('canalR'), c2 = P('canalU'), mid = mul(add(c1, c2), 0.5);
-    const width = Math.abs(dot(sub(c1, c2), perp(u)));
-    const depth = dot(sub(mid, T), u);
-    canal = { width, depth };
+    const width = Math.abs(dot(sub(c1, c2), perp(us)));
+    const depth = dot(sub(mid, T), us);
+    canal = { width, depth, off: dot(sub(add(T, mul(us, depth)), mid), perp(us)) }; // off: stem axis from the middle of the walls
     for (const s of sys.stems) {
       const L = val(s.length);
       const sec = depth > 0 && depth < L ? stemSection(s, depth) : null;
@@ -131,13 +149,13 @@ export function xrPlan(pts, mmPerPx, st) {
   const L = val(stem.length), outlineL = [], outlineR = [];
   for (let s = 0; s <= L; s += 0.5) {
     const sec = stemSection(stem, Math.min(s, L - 0.01));
-    const c = add(T, mul(u, s)), w = perp(u);
+    const c = add(T, mul(us, s)), w = perp(us);
     outlineL.push(add(c, mul(w, sec.w / 2))); outlineR.push(add(c, mul(w, -sec.w / 2)));
   }
   const stemPoly = [...outlineL, ...outlineR.reverse()];
   // neck: from the stem top proximally, offset seen in this view by `neckInView` degrees (0 = offset out of plane)
   const off = (neck.offset || 0) * (st.neckInView || 0) / 90;
-  const nv = unit(rot(mul(u, -1), off));
+  const nv = unit(rot(mul(us, -1), off));
   const Leff = val(neck.length) - PLAN_RULES.neckLossMm;
   const H = add(T, mul(nv, Leff));
   const shift = sub(C, H);
@@ -146,13 +164,21 @@ export function xrPlan(pts, mmPerPx, st) {
   const warnings = [];
   // residual trapezium under the cup and trapezium height
   let trapHeight = null, poleToStt = null;
-  if (pts.stt) {
-    const S = P('stt');
+  const S = hasPast ? mul(add(Pr, Pu), 0.5) : P('stt');
+  if (S) {
     trapHeight = dot(sub(D, S), a);
     const pole = sub(rim, mul(a, val(cup.h)));
     poleToStt = dot(sub(pole, S), a);
     if (poleToStt < 2) warnings.push(`Only ${Math.max(0, poleToStt).toFixed(1)} mm of trapezium between the cup pole and the scaphotrapezial joint.`);
   }
+  // cup against the surfaces: tilt from the PAST and the DAST, rim edges within the distal surface
+  const sang = (p, q) => Math.atan2(p[0] * q[1] - p[1] * q[0], dot(p, q)) * 180 / Math.PI;
+  const cupPast = nP ? Math.abs(sang(a, nP)) : null, pastDast = nP ? Math.abs(sang(nP, nD)) : null;
+  const ed = unit(sub(Du, Dr)), rc = dot(sub(rim, Dr), ed), R = val(cup.d) / 2, overhang = Math.max(0, R - rc, rc + R - wD);
+  if (!hasPast) warnings.push('PAST not marked: the cup is aligned to the distal surface, which differs from the PAST by about 10° in healthy wrists and more when worn. Mark both PAST edges.');
+  if (cupPast > 5) warnings.push(`Cup tilted ${cupPast.toFixed(0)}° from parallel with the PAST${cupPast > 20 ? ' (more than 20°: less stable, Brauns 2019)' : ''}.`);
+  if (overhang > 0.5) warnings.push(`The cup rim reaches ${overhang.toFixed(1)} mm beyond the edge of the distal trapezial surface: check bone cover or move the cup.`);
+  if (canal && Math.abs(canal.off) > 1) warnings.push(`The stem runs ${Math.abs(canal.off).toFixed(1)} mm off the middle of the canal at its narrowest level.`);
   const { ledoux, arch } = xrLength(pts, mmPerPx, lengthening);
   const target = st.lengthTarget || 0;
   if (lengthening > target + PLAN_RULES.lengthenWarnMm) warnings.push(`Lengthening ${lengthening.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
@@ -164,12 +190,14 @@ export function xrPlan(pts, mmPerPx, st) {
   return {
     ok: true, missing: [], warnings,
     ids: { cup: cup.id, stem: stem.id, neck: neck.id }, stemFits: fits, canal,
-    mm: { lengthening, lateral, trapHeight, poleToStt, cutMm: st.cutMm, m1Length: len(sub(Hd, B)) },
+    cupAxis: a, cupRef: hasPast ? 'PAST' : 'DAST', stemAxis: us, stemRef: hasAxis ? 'canal' : mW ? 'walls' : 'M1 axis',
+    deg: { cupPast, pastDast, stemM1: Math.abs(sang(us, u)) },
+    mm: { overhang, stemOff: canal ? Math.abs(canal.off) : null, lengthening, lateral, trapHeight, poleToStt, cutMm: st.cutMm, m1Length: len(sub(Hd, B)) },
     ledoux, arch,
     shapes: {
       cup: cupPoly.map(toPx), stem: stemPoly.map(toPx), neck: [toPx(T), toPx(H)], head: toPx(H), centre: toPx(C),
       cut: [toPx(add(T, mul(perp(u), 9))), toPx(add(T, mul(perp(u), -9)))],
-      dastLine: [toPx(add(D, mul(ta, -8))), toPx(add(D, mul(ta, 8)))], axis: [toPx(B), toPx(Hd)],
+      dastLine: [toPx(add(D, mul(ed, -wD / 2))), toPx(add(D, mul(ed, wD / 2)))], pastLine: hasPast ? [toPx(Pr), toPx(Pu)] : null, cupMid: toPx(sub(rim, mul(a, val(cup.h) * 0.6))), cupLine: [toPx(add(cut, mul(ta, -8))), toPx(add(cut, mul(ta, 8)))], stemLine: [toPx(T), toPx(add(T, mul(us, L + 6)))], axis: [toPx(B), toPx(Hd)],
       headPost: toPx(add(H, shift)), m1HeadPost: toPx(add(Hd, shift)),
     },
   };

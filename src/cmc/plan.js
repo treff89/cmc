@@ -245,8 +245,9 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   // ── length vs target (arch / iso-length) ──
   const target = plan.lengthTarget || 0;
   res.length.target = target;
-  if (lengtheningMm > target + PLAN_RULES.lengthenWarnMm) warnings.push(`Lengthening ${lengtheningMm.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
-  else if (lengtheningMm > PLAN_RULES.lengthenWarnMm && target <= 0.5) notes.push(`Lengthening ${lengtheningMm.toFixed(1)} mm: more than 2 mm has been associated with de Quervain tenosynovitis (Decroix); justified only if the thumb column is short (M1–M2 arch).`);
+  // a quarter of a millimetre is within the measuring error: just past the limit is a note, not a warning
+  if (lengtheningMm > target + PLAN_RULES.lengthenWarnMm + 0.25) warnings.push(`Lengthening ${lengtheningMm.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
+  else if (lengtheningMm > PLAN_RULES.lengthenWarnMm + 0.05 && target <= 0.5) notes.push(`Lengthening ${lengtheningMm.toFixed(1)} mm: more than 2 mm has been associated with de Quervain tenosynovitis (Decroix); justified only if the thumb column is short (M1–M2 arch).`);
   if (lengtheningMm < target - 2) warnings.push(`The thumb column stays ${(target - lengtheningMm).toFixed(1)} mm short of the target: risk of a loose joint / dislocation. Consider a longer neck.`);
   // ── orientation vs references ──
   const inc = incOf(ctx, a);
@@ -282,7 +283,9 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
     res.poleToSttAlongAxis = true;
     if (t < 2) warnings.push(`Only ${t.toFixed(1)} mm of trapezium beyond the cup pole along the cup axis.`);
   }
-  if (art.trastAngle >= 35) notes.push(`TRAST angle ${art.trastAngle.toFixed(0)}° (≥35°): higher risk of perforating the trapezium toward the trapezoid (Van Royen 2024).`);
+  // a steep trapezoid facet is common (27 of 35 healthy public wrists reach 35° in 3D), so it is worth a remark only when the
+  // planned cup is short of bone; the angle itself is always listed under Checks
+  if (art.trastAngle >= 35 && (res.cupCover.outsidePct > 2 || res.cupCover.thinPct > 10)) notes.push(`The trapezium narrows under the cup (TRAST angle ${art.trastAngle.toFixed(0)}°, risk of perforation towards the trapezoid from 35°; Van Royen 2024): a more radial or more distal cup gains bone.`);
   if (art.m2facetMm != null && art.m2facetMm < 5) notes.push(`Small M2 facet on the trapezium (${art.m2facetMm.toFixed(1)} mm < 5 mm): higher perforation risk (Van Royen 2024).`);
   // ── stem fit ──
   const fits = stemFits(ctx, sys, tCut);
@@ -293,11 +296,25 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   if (mine && mine.fill > 1.08) warnings.push(`Stem ${stem.id} is larger than the canal (fills ${(100 * mine.fill).toFixed(0)}% at ${mine.atMm} mm below the cut): cortical contact or fracture risk; a smaller size is advised.`);
   else if (mine && mine.fill < 0.6) notes.push(`Stem ${stem.id} fills only ${(100 * mine.fill).toFixed(0)}% of the canal: check rotational stability; a larger size may fit.`);
   res.stemCover = stemCover(ctx, stemGeom, stem);
+  res.stemCentre = stemCentring(ctx, stemGeom);
+  if (res.stemCentre && res.stemCentre.meanMm > 1.5) warnings.push(`The stem runs ${res.stemCentre.meanMm.toFixed(1)} mm from the middle of the canal on average: use "Centre in canal", or check the canal on the sections.`);
   if (res.stemCover.outsidePct > 3) warnings.push(`${res.stemCover.outsidePct.toFixed(0)}% of the stem surface lies outside the metacarpal: cortical breach.`);
   // ── neck/cup alignment at the scan pose ──
   res.neckCupAngle = angle(mul(nv, 1), a);
   res.resection = { tCut, m1RemainingMm: M1.length - tCut };
   return res;
+}
+
+/** How far the stem's axis runs from the middle of the canal, over the levels the stem occupies (mean and worst, mm). */
+export function stemCentring(ctx, g) {
+  const off = [];
+  for (const s of ctx.canal.sections) {
+    const c = s.ok && s.canal && s.canalCentre; if (!c) continue;
+    const d = sub(c, g.top), t = dot(d, g.axis);
+    if (t < 2 || t > g.length) continue;
+    off.push(len(sub(d, mul(g.axis, t))));
+  }
+  return off.length < 5 ? null : { meanMm: off.reduce((a, b) => a + b, 0) / off.length, maxMm: Math.max(...off), levels: off.length };
 }
 
 /**

@@ -74,6 +74,56 @@ export function mergeEnclosed(lab, dims, count) {
   return into.size;
 }
 
+/**
+ * A wide canal full of fat reads as a joint space too, and can cut a metacarpal or phalanx lengthwise (or obliquely) into
+ * half-pipes. Two pieces are one shaft when together they make a single straight rod no thicker than one bone and either
+ * lie side by side over much of its length, or meet across the middle of it. Returns the number of merges.
+ */
+export function mergeShafts(lab, grid, count, { maxLenMm = 68, maxMidLenMm = 58, maxDiaMm = 21, cortexHU = 800 } = {}) {
+  const hu = grid.hu;
+  const [nx, ny, nz] = grid.dims, plane = nx * ny, vx = grid.voxel, R = count + 1, mom = new Float64Array(R * 10), faces = new Map();
+  for (let v = 0, z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, v++) {
+    const a = lab[v]; if (!a) continue;
+    const m = a * 10; mom[m]++; mom[m + 1] += x; mom[m + 2] += y; mom[m + 3] += z; mom[m + 4] += x * x; mom[m + 5] += y * y; mom[m + 6] += z * z; mom[m + 7] += x * y; mom[m + 8] += x * z; mom[m + 9] += y * z;
+    for (const [u, ok] of [[v + 1, x < nx - 1], [v + nx, y < ny - 1], [v + plane, z < nz - 1]]) {
+      const b = ok ? lab[u] : 0; if (!b || b === a) continue;
+      const k = a < b ? a * R + b : b * R + a; let f = faces.get(k); if (!f) faces.set(k, (f = new Float64Array(11))); f[0]++; f[1] += x; f[2] += y; f[3] += z; if (hu[v] > cortexHU || hu[u] > cortexHU) f[4]++; f[5] += x * x; f[6] += y * y; f[7] += z * z; f[8] += x * y; f[9] += x * z; f[10] += y * z;
+    }
+  }
+  /** Length and mean diameter (mm) of a uniform rod with the piece's second moments, its axis and centre (voxels). */
+  const rod = (M) => {
+    const n = M[0], c = [M[1] / n, M[2] / n, M[3] / n], C = [[M[4] / n - c[0] * c[0], M[7] / n - c[0] * c[1], M[8] / n - c[0] * c[2]], [0, M[5] / n - c[1] * c[1], M[9] / n - c[1] * c[2]], [0, 0, M[6] / n - c[2] * c[2]]];
+    C[1][0] = C[0][1]; C[2][0] = C[0][2]; C[2][1] = C[1][2];
+    let u = [1, 0.7, 0.4], l0 = 0; for (let i = 0; i < 60; i++) { const w = C.map((r) => r[0] * u[0] + r[1] * u[1] + r[2] * u[2]); l0 = Math.hypot(...w) || 1e-9; u = w.map((q) => q / l0); }
+    const tr = C[0][0] + C[1][1] + C[2][2]; return { L: Math.sqrt(12 * l0) * vx, D: 4 * Math.sqrt(Math.max(1e-6, (tr - l0) / 2)) * vx, u, c, vol: n * vx ** 3 };
+  };
+  const at = (a) => Array.from(mom.subarray(a * 10, a * 10 + 10));
+  const into = new Int32Array(R).map((_, i) => i), root = (a) => { while (into[a] !== a) a = into[a]; return a; };
+  let merges = 0;
+  for (;;) {
+    const acc = new Map();
+    for (const [k, f] of faces) { const a = root(Math.floor(k / R)), b = root(k % R); if (a === b) continue; const q = a < b ? a * R + b : b * R + a, g = acc.get(q) || new Float64Array(11); for (let i = 0; i < 11; i++) g[i] += f[i]; acc.set(q, g); }
+    let pick = null;
+    for (const [k, f] of acc) {
+      const a = Math.floor(k / R), b = k % R, A = at(a), B = at(b), n = f[0]; if (n * vx * vx < 25 || Math.min(A[0], B[0]) * vx ** 3 < 150) continue;
+      const U = rod(A.map((q, i) => q + B[i])); if (U.L > maxLenMm || U.L < 24 || U.D > maxDiaMm || U.L < 2.3 * U.D) continue;
+      const ra = rod(A), rb = rod(B), along = ((f[1] / n - U.c[0]) * U.u[0] + (f[2] / n - U.c[1]) * U.u[1] + (f[3] / n - U.c[2]) * U.u[2]) * vx / U.L;
+      const thin = U.D <= 1.3 * Math.max(ra.D, rb.D), area = n * vx * vx / 1.35; // faces of an oblique surface over-count its area
+      // side by side: the contact itself runs along the rod (a joint surface lies across it)
+      const [x, y, z] = U.u, m = [f[1] / n, f[2] / n, f[3] / n], v2 = x * x * (f[5] / n - m[0] * m[0]) + y * y * (f[6] / n - m[1] * m[1]) + z * z * (f[7] / n - m[2] * m[2]) + 2 * (x * y * (f[8] / n - m[0] * m[1]) + x * z * (f[9] / n - m[0] * m[2]) + y * z * (f[10] / n - m[1] * m[2]));
+      const run = Math.sqrt(12 * Math.max(0, v2)) * vx;
+      const side = U.D <= 1.55 * Math.max(ra.D, rb.D) && run >= 0.38 * U.L && area >= 0.15 * U.L * U.D && Math.min(ra.L, rb.L) >= 0.5 * U.L; // (a trapezium jammed on the M1 base in arthritis is under half its length)
+      // (cortex runs through a cut shaft; between two carpals or phalanges end to end there is a joint space instead)
+      const end = thin && f[4] >= 0.2 * n && U.L <= maxMidLenMm && Math.abs(along) <= 0.2 && Math.min(ra.L, rb.L) > 0.3 * U.L && Math.min(ra.vol, rb.vol) > 0.2 * U.vol;
+      if ((side || end) && (!pick || area > pick.area)) pick = { a, b, area };
+    }
+    if (!pick) break;
+    into[pick.b] = pick.a; for (let i = 0; i < 10; i++) mom[pick.a * 10 + i] += mom[pick.b * 10 + i]; merges++;
+  }
+  if (merges) for (let v = 0; v < lab.length; v++) if (lab[v]) lab[v] = root(lab[v]);
+  return merges;
+}
+
 function cutMetalHalo(mask, core, dims, voxel, shellMm) {
   const [nx, ny, nz] = dims, plane = nx * ny, N = nx * ny * nz;
   const r = Math.max(1, Math.round(shellMm / voxel));
@@ -179,6 +229,7 @@ export async function segmentHand(volume, opts = {}, onProgress = () => {}) {
     for (let round = 0; round < 3; round++) { const k = refineLarge(lab, sp, nearM, work, o, tried); sp.refined += k; if (!k) break; }
   }
   sp.marrowMerged = mergeEnclosed(lab, dims, sp.count);
+  sp.shaftMerged = mergeShafts(lab, work, sp.count);
   onProgress(0.7, 'Measuring bones');
   await tick();
   const bones = boneStats(lab, sp.count, work, S, minVox);

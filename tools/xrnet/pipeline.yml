@@ -1,0 +1,92 @@
+# GitHub Actions recipe that planned the public hands and trained the networks (December 2026). Not active here: copy it to
+# .github/workflows/ on a branch named "validation". See README.md in this folder.
+name: Placement validation
+on:
+  push:
+    branches: [validation]
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { p: 7, c: "a:149:334 b:436:336" }
+          - { p: 8, c: "a:228:362 b:423:342" }
+          - { p: 9, c: "a:302:369" }
+          - { p: 11, c: "a:232:309 b:423:319" }
+          - { p: 15, c: "a:158:87 b:362:87" }
+          - { p: 16, c: "a:258:70 b:346:66" }
+          - { p: 17, c: "a:225:131 b:386:99" }
+          - { p: 18, c: "a:221:70 b:411:48" }
+          - { p: 43, c: "a:225:285 b:446:285" }
+          - { p: 50, c: "a:282:295 b:430:298" }
+          - { p: 52, c: "a:144:275 b:463:285" }
+          - { p: 53, c: "a:285:326 b:436:312" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --silent
+      - run: |
+          curl -sSf --retry 5 --retry-delay 10 -o d.zip "https://zenodo.org/api/records/14283402/files/${{ matrix.p }}%20h.zip/content"
+          mkdir d && unzip -qo d.zip -d d && rm d.zip
+          node --max-old-space-size=12000 tools/xrnet/plan.mjs d g${{ matrix.p }} out data ${{ matrix.c }} | tee log.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: "plan-${{ matrix.p }}", path: out }
+      - uses: actions/upload-artifact@v4
+        with: { name: "data-${{ matrix.p }}", path: data, compression-level: 0 }
+  publish-plans:
+    needs: plan
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: res, pattern: "plan-*", merge-multiple: true }
+      - run: |
+          cd res && git init -q -b validation-plans && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "Plans of ${GITHUB_SHA}" && git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" validation-plans
+  views:
+    needs: plan
+    if: always() && contains(github.event.head_commit.message, '[train]')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { k: [0, 1, 2, 3] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: data, pattern: "data-*", merge-multiple: true }
+      - run: pip install -q torch numpy --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: |
+          ids=$(awk 'NR%4==${{ matrix.k }}' tools/xrnet/verified.txt)
+          python tools/xrnet/train.py gen data views${{ matrix.k }}.pt 420 $ids
+      - uses: actions/upload-artifact@v4
+        with: { name: "views-${{ matrix.k }}", path: "views*.pt" }
+  fit:
+    needs: views
+    if: always() && contains(github.event.head_commit.message, '[train]')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { fold: [0, 1, 2, 3, -1] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: v, pattern: "views-*", merge-multiple: true }
+      - run: pip install -q torch numpy --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python tools/xrnet/train.py fit out ${{ matrix.fold }} 4 35 v/*.pt | tee fit${{ matrix.fold }}.log && cp fit*.log out/
+      - uses: actions/upload-artifact@v4
+        with: { name: "net-${{ matrix.fold }}", path: out }
+  publish-nets:
+    needs: fit
+    if: always() && contains(github.event.head_commit.message, '[train]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: res, pattern: "net-*", merge-multiple: true }
+      - run: |
+          cd res && git init -q -b validation-nets && git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "Nets of ${GITHUB_SHA}" && git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" validation-nets

@@ -2,6 +2,7 @@
 // Stage A finds the bone shafts (top-hat + Hessian ridges -> straight segments) and picks the thumb metacarpal (M1).
 // Stage B straightens the image along M1 and reads the landmarks the X-ray planner needs from profiles.
 import { mk, samp, rescale, gauss, openOct, ridge, quantile, profile, smooth1 } from './xrimg.js';
+import { netLandmarks } from './xrnet.js';
 
 const WORK_MM = 0.4; // working resolution for stage A
 
@@ -519,6 +520,7 @@ function canalEdges(row, L, R) {
   return [sub(pl), sub(pr)];
 }
 
+const RADX = Math.PI / 180;
 const median = (a) => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN; };
 
 /** Least-squares line v = a + b t through points [[t, v], ...] (robust: two passes trimming outliers). */
@@ -534,6 +536,104 @@ function fitLine(pts) {
     if (pass === 2) return { a, b, res: m };
     P = P.filter((_, i) => res[i] <= Math.max(2.5 * m, 1e-6));
   }
+}
+
+/** Robust centreline v = a + b t of the canal from its walls per level ({ t, w, l, r }), or null. */
+export function canalLine(canals, tBase, L) {
+  let P = canals.filter((c) => c.t <= tBase + Math.min(0.75 * L, 34)).map((c) => ({ t: c.t, v: (c.l + c.r) / 2, k: 1 / Math.max(2, c.w) ** 2 }));
+  if (P.length < 8 || P[P.length - 1].t - P[0].t < 9) return null;
+  let a = median(P.map((q) => q.v)), b = 0, res = 0;
+  for (let it = 0; it < 8; it++) {
+    let W = 0, st = 0, sv = 0, stt = 0, stv = 0;
+    for (const q of P) { const r = q.v - a - b * q.t, k = q.k / (1 + (r / 0.6) ** 2); W += k; st += k * q.t; sv += k * q.v; stt += k * q.t * q.t; stv += k * q.t * q.v; }
+    const den = stt - (st * st) / W; if (!(den > 1e-9)) return null;
+    b = (stv - (st * sv) / W) / den; a = (sv - b * st) / W; res = median(P.map((q) => Math.abs(q.v - a - b * q.t)));
+  }
+  if (Math.abs(b) > Math.tan(12 * RADX) || res > 1.2) return null; // not a canal: a neighbour's cortex was followed
+  return { a, b, n: P.length, res };
+}
+
+/** Bilinear value of a straightened strip at (t, v) in mm; NaN outside. */
+const stripAt = (st, S) => (t, v) => {
+  const r = (t - st.t0) / st.ds, c = (v + st.vHalf) / st.ds;
+  return r < 0 || c < 0 || r > st.nT - 1 || c > st.nV - 1 ? NaN : samp(S, c, r);
+};
+
+/**
+ * The straight joint gap that best explains the image near a point: position AND angle are searched together over the
+ * full width of the surface. at(t, v): image in mm (t distal, v across); c: [t, v] search centre; ang0: central line
+ * angle (deg, dt/dv = tan); offs: [from, to] along the normal (mm, + = distal); prior(angleDeg, off) in (0, 1].
+ * A gap is dark with brighter bone within 3 mm on both sides; each column's depth is capped so that one strong column
+ * (a sesamoid edge, an overlapping cortex) cannot tilt the line. Returns { ang, off, c, n, depth, cover } or null.
+ */
+export function gapLine(at, c, ang0, offs, { half = 6, spanDeg = 30, stepDeg = 3, prior = null, ds = 0.25 } = {}) {
+  const D2R = Math.PI / 180, pad = Math.round(3 / ds), nW = Math.round((2 * half) / 0.75) + 1, nS = Math.round((offs[1] - offs[0]) / ds) + 1;
+  const pass = (angs) => {
+    let best = null;
+    for (const a of angs) {
+      const ca = Math.cos(a * D2R), sa = Math.sin(a * D2R); // line direction (t, v) = (sa, ca); normal, distal = (ca, -sa)
+      const D = [];
+      for (let k = 0; k < nW; k++) {
+        const w = -half + k * 0.75, pr = new Float32Array(nS + 2 * pad), d = new Float32Array(nS);
+        for (let i = 0; i < pr.length; i++) { const s = offs[0] + (i - pad) * ds; pr[i] = at(c[0] + sa * w + ca * s, c[1] + ca * w - sa * s); }
+        for (let i = 0; i < nS; i++) {
+          let p = -Infinity, q = -Infinity;
+          for (let j = 1; j <= pad; j++) { const x = pr[i + pad - j], y = pr[i + pad + j]; if (x > p) p = x; if (y > q) q = y; }
+          const v = Math.min(p, q) - pr[i + pad]; d[i] = Number.isFinite(v) ? Math.max(0, v) : 0;
+        }
+        D.push(d);
+      }
+      const col = new Float32Array(nW);
+      for (let i = 0; i < nS; i++) {
+        for (let k = 0; k < nW; k++) col[k] = D[k][i];
+        const srt = Float32Array.from(col).sort(), p40 = srt[Math.floor(0.4 * nW)], cap = Math.max(2 * p40, 0.01);
+        let m = 0, on = 0; for (let k = 0; k < nW; k++) { m += Math.min(col[k], cap); if (col[k] > 0.4 * p40 && col[k] > 0.004) on++; }
+        const off = offs[0] + i * ds, sc = (0.5 * p40 + 0.5 * m / nW) * (prior ? prior(a, off) : 1);
+        if (!best || sc > best.score) best = { score: sc, ang: a, off, depth: p40, cover: on / nW };
+      }
+    }
+    return best;
+  };
+  const angs = []; for (let a = ang0 - spanDeg; a <= ang0 + spanDeg + 1e-6; a += stepDeg) angs.push(a);
+  let b = pass(angs);
+  if (!b) return null;
+  const b2 = pass([-2, -1, 0, 1, 2].map((k) => b.ang + (k * stepDeg) / 3)); if (b2 && b2.score > b.score) b = b2;
+  const ca = Math.cos(b.ang * D2R), sa = Math.sin(b.ang * D2R);
+  return { ...b, c: [c[0] + ca * b.off, c[1] - sa * b.off], n: [ca, -sa], u: [sa, ca] };
+}
+
+/**
+ * The bone edge on one side of a joint gap: per column the strongest brightening away from the gap (dir -1: proximal
+ * bone, +1: distal), then a robust straight line through them, held close to the gap's own direction. Its ends are how
+ * far the edge can be followed outward. Returns { ang, c, n, u, w: [from, to] (mm along u), g, res } or null.
+ */
+export function boneEdge(at, gap, dir, { maxHalf = 12, reach = 3, core = 6 } = {}) {
+  const E = [];
+  for (let w = -maxHalf; w <= maxHalf + 1e-6; w += 0.5) {
+    let g = 0, sb = 0;
+    for (let s = 0; s <= reach; s += 0.2) {
+      const p = (q) => at(gap.c[0] + gap.u[0] * w + gap.n[0] * dir * q, gap.c[1] + gap.u[1] * w + gap.n[1] * dir * q);
+      const d = p(s + 0.5) - p(s - 0.5); if (d > g) { g = d; sb = s; }
+    }
+    E.push({ w, g, s: sb });
+  }
+  const g0 = median(E.filter((e) => Math.abs(e.w) <= core / 2).map((e) => e.g));
+  if (!(g0 > 0.008)) return null;
+  // robust line s = a + b w over the core, weights by edge strength; the slope is shrunk toward the gap (0)
+  let P = E.filter((e) => Math.abs(e.w) <= core && e.g > 0.3 * g0), a = 0, b = 0;
+  if (P.length < 6) return null;
+  for (let it = 0; it < 6; it++) {
+    let W = 0, sw = 0, ss = 0, sww = 0, sws = 0;
+    for (const e of P) { const r = e.s - a - b * e.w, k = Math.min(1, e.g / g0) * (it ? 1 / (1 + (r / 0.5) ** 2) : 1); W += k; sw += k * e.w; ss += k * e.s; sww += k * e.w * e.w; sws += k * e.w * e.s; }
+    const lam = 4 * core, A = sww - (sw * sw) / W + lam; // ridge: ~4 columns' worth of "parallel to the gap"
+    b = (sws - (sw * ss) / W) / A; a = (ss - b * sw) / W;
+  }
+  const follow = (sg) => { let last = 0, weak = 0; for (let w = 0.5; w <= maxHalf; w += 0.5) { const e = E.find((q) => Math.abs(q.w - sg * w) < 0.01); if (e && e.g > 0.35 * g0 && Math.abs(e.s - a - b * e.w) < 1.3) { last = w; weak = 0; } else if (++weak > 2) break; } return sg * last; };
+  const w0 = follow(-1), w1 = follow(1), th = Math.atan(b * dir), ca = Math.cos(th), sa = Math.sin(th);
+  // turn the gap frame by the fitted slope
+  const u = [gap.u[0] * ca + gap.n[0] * sa, gap.u[1] * ca + gap.n[1] * sa], n = [gap.n[0] * ca - gap.u[0] * sa, gap.n[1] * ca - gap.u[1] * sa];
+  const c = [gap.c[0] + gap.n[0] * dir * a, gap.c[1] + gap.n[1] * dir * a];
+  return { c, n, u, w: [w0, w1], g: g0, ang: Math.atan2(u[0], u[1]) * 180 / Math.PI };
 }
 
 /**
@@ -628,11 +728,12 @@ export function refineM1(f, head0, base0, mmPerPx, opts = {}) {
   out.m1.lengthMm = L;
   out.m1.axis = u;
   out.m1.cmc = prox; out.m1.mcp = distal;
-  // 3. canal at the isthmus (central 30-75% of the shaft)
+  // 3. canal: walls at every level from just above the base flare to the neck of the metacarpal
   let best = null;
   const canals = [];
-  for (let t = tBase + 0.35 * L; t <= tBase + 0.65 * L; t += 0.5) {
-    const i = Math.round(st.row(t)), row = S.d.subarray(i * nV, (i + 1) * nV);
+  for (let t = tBase + 5; t <= tBase + 0.8 * L; t += 0.5) {
+    const i = Math.round(st.row(t)); if (i < 0 || i >= st.nT) continue;
+    const row = S.d.subarray(i * nV, (i + 1) * nV);
     const e = outerEdges(row, st.col(0), ds);
     if (!e) continue;
     const c = canalEdges(row, e[0], e[1]);
@@ -641,72 +742,60 @@ export function refineM1(f, head0, base0, mmPerPx, opts = {}) {
     if (w > 0.82 * (e[1] - e[0]) * ds || w < 1.2) continue; // a canal must sit inside its cortex
     canals.push({ t, w, l: c[0] * ds - st.vHalf, r: c[1] * ds - st.vHalf, ow: (e[1] - e[0]) * ds });
   }
-  if (canals.length >= 5) {
-    // smooth the width profile over 3 mm and take the minimum
-    const sm = canals.map((c, k) => { const near = canals.filter((d) => Math.abs(d.t - c.t) <= 1.5); return { ...c, ws: median(near.map((d) => d.w)) }; });
-    best = sm.reduce((a, b) => (b.ws < a.ws ? b : a));
+  const shaft = canals.filter((c) => c.t >= tBase + 0.35 * L && c.t <= tBase + 0.65 * L);
+  if (shaft.length >= 5) {
+    // isthmus: smooth the width profile over 3 mm and take the minimum
+    const sm = shaft.map((c) => { const near = shaft.filter((d) => Math.abs(d.t - c.t) <= 1.5); return { ...c, ws: median(near.map((d) => d.w)) }; });
+    const lo = Math.min(...sm.map((c) => c.ws)), flat = sm.filter((c) => c.ws <= lo + 0.25);
+    // an evenly wide canal has no single narrowest level: take the middle of the narrow stretch, not whichever level wins by a hair
+    const tm = flat.reduce((s, c) => s + c.t, 0) / flat.length, near = flat.filter((c) => Math.abs(c.t - tm) <= 2.5), use = near.length ? near : flat;
+    best = { t: tm, ws: lo, l: median(use.map((c) => c.l)), r: median(use.map((c) => c.r)) };
     out.pts.canalR = st.toImg(best.t, best.l); out.pts.canalU = st.toImg(best.t, best.r);
     out.m1.canalMm = best.ws; out.m1.isthmusFromBase = best.t - tBase;
   } else warnings.push('M1 canal walls not found: place the canal points by hand for stem sizing.');
-  // 4. DAST: track the trapezium's distal edge (intensity rising proximally out of the joint gap) outward from the
-  // axis along the joint line, while it stays strong and continuous; its ends are the radial and ulnar DAST edges
+  // the canal's centreline: a robust line through the midpoints between the walls, narrow levels weighing most (the snug
+  // diaphysis steers a stem, the wide metaphysis barely does), as on CT
+  const cl = canalLine(canals, tBase, L);
+  if (cl) {
+    const tp = tBase + 6, td = tBase + Math.min(0.75 * L, 32);
+    out.pts.canalP = st.toImg(tp, cl.a + cl.b * tp); out.pts.canalD = st.toImg(td, cl.a + cl.b * td);
+    out.m1.canalTiltDeg = Math.atan(cl.b) * 180 / Math.PI; out.m1.canalOffMm = cl.a + cl.b * (tBase + 0.5 * L); out.m1.canalLevels = cl.n; out.m1.canalResMm = cl.res;
+  }
+  // 4. DAST: the CMC gap as a straight line over the full width of the joint, then the trapezium's edge just proximal
+  // of it. (Following the edge outward column by column drifted into the trapezium and tipped the surface by 20-40°.)
+  const at = stripAt(st, S), gs = (x, m, sd) => Math.exp(-0.5 * ((x - m) / sd) ** 2);
+  let gap = null;
   if (prox) {
-    const jl = (v) => prox.t + prox.slope * v; // joint line t(v)
-    const at = (t, v) => { const i = Math.round(st.row(t)), j = Math.round(st.col(v)); return i >= 1 && i < st.nT - 1 && j >= 0 && j < nV ? S.d[i * nV + j] : NaN; };
-    const edgeAt = (v, tc, span) => { // strongest proximal-brightening edge near tc
-      let g = 0, tb = tc;
-      for (let t = tc - span; t <= tc + 0.6; t += ds) { const d = at(t - 0.5, v) - at(t + 0.5, v); if (d > g) { g = d; tb = t; } }
-      return { g, t: tb };
-    };
-    const g0 = median([-1.5, -1, -0.5, 0, 0.5, 1, 1.5].map((v) => edgeAt(v, jl(v), 2.5).g));
-    const track = (dir) => {
-      let tc = edgeAt(0, jl(0), 2.5).t, last = { v: 0, t: tc }, weak = 0;
-      for (let v = 0.5 * dir; Math.abs(v) <= 13; v += 0.5 * dir) {
-        const e = edgeAt(v, tc + prox.slope * 0.5 * dir, 1.5);
-        if (e.g < 0.35 * g0 || Math.abs(e.t - tc) > 1.2) { if (++weak >= 2) break; continue; }
-        weak = 0; tc = e.t; last = { v, t: e.t };
-      }
-      return last;
-    };
-    let eL = track(1), eR = track(-1);
-    let width = eL.v - eR.v;
-    if (width < 6 || !(g0 > 0.01)) {
+    const a0 = Math.atan(prox.slope) * 180 / Math.PI;
+    gap = gapLine(at, [prox.t, 0], 0, [-4, 4], { half: Math.max(5, Math.min(7, 0.6 * (wid || 10))), spanDeg: 36, prior: (a, o) => (0.35 + 0.65 * gs(a, 0, 18)) * (0.4 + 0.6 * gs(o, 0, 2.5)) });
+    if (!gap) gap = { c: [prox.t, 0], ang: a0, u: [Math.sin(a0 * RADX), Math.cos(a0 * RADX)], n: [Math.cos(a0 * RADX), -Math.sin(a0 * RADX)], depth: prox.depth, cover: 0.4 };
+    let e = boneEdge(at, gap, -1), ends = null;
+    if (e && e.w[1] - e.w[0] >= 7) ends = e.w;
+    else {
       // fall back to the M1 base width projected onto the joint line (congruent articular surfaces)
-      const i = Math.round(st.row(tBase + 3)), row = S.d.subarray(i * nV, (i + 1) * nV), e = outerEdges(row, st.col(0), ds, 13);
-      if (e) { const vl = e[1] * ds - st.vHalf, vr = e[0] * ds - st.vHalf; eL = { v: vl, t: jl(vl) - 0.7 }; eR = { v: vr, t: jl(vr) - 0.7 }; width = vl - vr; }
+      const i = Math.round(st.row(tBase + 3)), row = S.d.subarray(i * nV, (i + 1) * nV), oe = outerEdges(row, st.col(0), ds, 13);
+      if (oe) { e = { c: [gap.c[0] - 0.7 * gap.n[0], gap.c[1] - 0.7 * gap.n[1]], u: gap.u, n: gap.n, ang: gap.ang, g: 0 }; ends = [oe[0] * ds - st.vHalf, oe[1] * ds - st.vHalf]; }
       warnings.push('The trapezial surface edges were not clear: the DAST was taken from the M1 base width. Check both DAST points.');
     }
-    const vL = eL.v, vR = eR.v;
-    const cv = (vL + vR) / 2, ct = (eL.t + eR.t) / 2;
-    // sanity: the surface faces the M1 base (centre within 8 mm of it, at most ~22 mm wide)
-    const sane = Math.abs(cv) < 8 && Math.abs(ct - tBase) < 6 && width <= 22 && width >= 4;
-    if (sane) {
-      out.pts.dastR = st.toImg(eL.t, vL); out.pts.dastU = st.toImg(eR.t, vR); // which is radial does not matter to the plan
-      out.m1.dastWidthMm = width;
-    } else warnings.push('The distal trapezial surface was not found: place both DAST points by hand.');
-    // 5. STT: the next dark gap proximal of the trapezium along the DAST normal
-    if (sane) {
-    const nx = -prox.slope, nn = Math.hypot(1, nx), dirT = -1 / nn, dirV = nx / nn; // unit (t,v) pointing distal is (1/nn, -slope/nn)
-    const vm = (vL + vR) / 2, tm = (eL.t + eR.t) / 2;
-    const prof = [];
-    for (let s = 0; s <= 24; s += ds) {
-      const t = tm + dirT * s, v = vm - dirV * s;
-      let acc = 0, c = 0;
-      for (let w = -2; w <= 2; w += 0.5) { const tt = t - (-dirV) * w * 0, vv = v + w; const i = Math.round(st.row(t)), j = Math.round(st.col(vv)); if (i < 0 || i >= st.nT || j < 0 || j >= nV) continue; acc += S.d[i * nV + j]; c++; }
-      prof.push(c ? acc / c : NaN);
-    }
-    const r = Math.round(2.5 / ds);
-    let bs = -1, bk = -1;
-    for (let k = Math.round(6 / ds); k < Math.min(prof.length - r, Math.round(16 / ds)); k++) {
-      let a = 0, b = 0;
-      for (let q = 1; q <= r; q++) { a = Math.max(a, prof[k - q]); b = Math.max(b, prof[k + q]); }
-      const d = Math.min(a, b) - prof[k];
-      if (d > bs) { bs = d; bk = k; }
-    }
-    if (bk > 0 && bs > 0.02) {
-      const s = bk * ds; out.pts.stt = st.toImg(tm + dirT * s, vm - dirV * s); out.m1.trapHeightMm = s;
-      if (s > 20) warnings.push('The scaphotrapezial joint was found unusually far from the trapezial surface: check the STT point.');
-    } else warnings.push('Scaphotrapezial joint not found: place the STT point by hand.');
+    const q = (w) => [e.c[0] + e.u[0] * w, e.c[1] + e.u[1] * w];
+    const mid = ends && q((ends[0] + ends[1]) / 2);
+    const sane = ends && Math.abs(mid[1]) < 8 && Math.abs(mid[0] - tBase) < 6 && ends[1] - ends[0] <= 24 && ends[1] - ends[0] >= 4;
+    if (!sane) warnings.push('The distal trapezial surface was not found: place both DAST points by hand.');
+    else {
+      out.pts.dastR = st.toImg(...q(ends[1])); out.pts.dastU = st.toImg(...q(ends[0])); // which is radial does not matter to the plan
+      out.m1.dastWidthMm = ends[1] - ends[0]; out.m1.dastAngDeg = e.ang; out.m1.cmcDepth = gap.depth; out.m1.cmcCover = gap.cover;
+      // 5. PAST: the scaphotrapezial gap, a second line search one trapezium height (12.4 ± 1 mm on 37 wrists) proximal
+      // of the DAST; it is tilted against the DAST by ±10° (SD), so its own angle has to be found, not assumed
+      const g2 = gapLine(at, mid, e.ang, [-18, -7], { half: 4.5, spanDeg: 30, prior: (a, o) => (0.2 + 0.8 * gs(a, e.ang, 13)) * (0.15 + 0.85 * gs(o, -12.5, 2.4)) });
+      const good = g2 && g2.depth > 0.012 && g2.cover >= 0.55;
+      if (g2) { out.m1.sttDepth = g2.depth; out.m1.sttCover = g2.cover; }
+      if (good) {
+        const pe = boneEdge(at, g2, 1, { maxHalf: 8, core: 4.5 }) || { c: g2.c, u: g2.u, w: [-4, 4], ang: g2.ang };
+        const w0 = Math.min(-3, Math.max(-7, pe.w[0])), w1 = Math.max(3, Math.min(7, pe.w[1])), pq = (w) => st.toImg(pe.c[0] + pe.u[0] * w, pe.c[1] + pe.u[1] * w);
+        out.pts.pastR = pq(w1); out.pts.pastU = pq(w0);
+        out.pts.stt = pq((w0 + w1) / 2);
+        out.m1.trapHeightMm = -g2.off; out.m1.pastAngDeg = pe.ang;
+      } else warnings.push('The scaphotrapezial joint (PAST) was not clear on this view: the cup is aligned to the distal surface for now. Place both PAST points by hand, or use a true AP (Robert) view of the thumb.');
     }
   }
   out.st = st; out.S = S;
@@ -733,19 +822,31 @@ export function invertedVote(f, head, base, mmPerPx) {
 }
 
 /** Keys the assistant fills from the two M1 points. */
-export const XR_AUTO_KEYS = ['canalR', 'canalU', 'dastR', 'dastU', 'stt'];
+export const XR_AUTO_KEYS = ['canalR', 'canalU', 'canalP', 'canalD', 'dastR', 'dastU', 'pastR', 'pastU', 'stt'];
 
 /**
  * Landmark assistant for the X-ray planner: from the user's rough M1 head and base clicks, place the canal, DAST and STT
  * points (and snap the M1 ends to the joint gaps when snap). f from prepImage; mmPerPx may be an estimate.
- * keep: keys the user placed by hand (left alone). Returns { pts, warnings, info }.
+ * keep: keys the user placed by hand (left alone). net: the decoded landmark network (xrnet.js); it reads the two trapezial
+ * surfaces and the canal, and the gap finder above is used only without it. Returns { pts, warnings, info }.
  */
-export function xrAssist(f, pts, mmPerPx, { snap = true, keep = new Set(), inverted = null } = {}) {
+export function xrAssist(f, pts, mmPerPx, { snap = true, keep = new Set(), inverted = null, net = null } = {}) {
   if (!pts.m1head || !pts.m1base) return { pts: {}, warnings: [], info: null };
-  const inv = inverted ?? invertedVote(f, pts.m1head, pts.m1base, mmPerPx) >= 0.55;
-  let g = f;
-  if (inv) { g = mk(f.w, f.h); for (let i = 0; i < f.d.length; i++) g.d[i] = 1 - f.d[i]; }
-  const r = refineM1(g, pts.m1head, pts.m1base, mmPerPx);
+  const attempt = (neg) => {
+    let g = f;
+    if (neg) { g = mk(f.w, f.h); for (let i = 0; i < f.d.length; i++) g.d[i] = 1 - f.d[i]; }
+    const r = refineM1(g, pts.m1head, pts.m1base, mmPerPx), fr = net ? netFrame(net, g, r, pts, mmPerPx) : null;
+    return { inv: neg, r, fr, doubt: fr ? fr.n.doubt : Infinity };
+  };
+  let t = attempt(inverted ?? invertedVote(f, pts.m1head, pts.m1base, mmPerPx) >= 0.55);
+  // The vote only looks at the shaft and takes about one ordinary film in ten for a negative. The networks have only learned
+  // positives, so when it says negative, or the reading is doubtful, the polarity they read better counts.
+  if (net && inverted == null && (t.inv || t.doubt > 2 * NET_LIMITS.pastSd)) {
+    const o = attempt(!t.inv);
+    if (o.doubt + (o.inv ? 4 : 0) < t.doubt + (t.inv ? 4 : 0)) t = o;
+  }
+  const nl = t.fr ? useNet(t.r, t.fr, mmPerPx) : null;
+  const { inv, r } = t;
   const out = {}, warnings = [...r.warnings];
   const moved = (k) => Math.hypot(r.pts[k][0] - pts[k][0], r.pts[k][1] - pts[k][1]) * mmPerPx;
   if (snap) for (const k of ['m1head', 'm1base']) if (r.pts[k] && !keep.has(k) && moved(k) < 12) out[k] = r.pts[k];
@@ -755,5 +856,84 @@ export function xrAssist(f, pts, mmPerPx, { snap = true, keep = new Set(), inver
   if (m.widthMm && (m.widthMm < 6 || m.widthMm > 18)) warnings.push(`The M1 shaft measures ${m.widthMm.toFixed(1)} mm wide: check the calibration.`);
   if (m.axisKept) warnings.push('The M1 axis could not be refined from the shaft edges: check the canal points.');
   if (inv) warnings.push('The image looks inverted (bone darker than soft tissue): the landmarks were found on the inverted grey scale.');
-  return { pts: out, warnings, info: { lengthMm: m.lengthMm, widthMm: m.widthMm, canalMm: m.canalMm, dastWidthMm: m.dastWidthMm, trapHeightMm: m.trapHeightMm, inverted: inv } };
+  return { pts: out, warnings, info: { lengthMm: m.lengthMm, widthMm: m.widthMm, canalMm: m.canalMm, dastWidthMm: m.dastWidthMm, trapHeightMm: m.trapHeightMm, cmcDepth: m.cmcDepth, cmcCover: m.cmcCover, sttDepth: m.sttDepth, sttCover: m.sttCover, net: nl, canalTiltDeg: m.canalTiltDeg, canalResMm: m.canalResMm, inverted: inv } };
+}
+
+export const NET_LIMITS = { pastSd: 5, dastSd: 6, pastDast: 40, canalApartMm: 1.5, canalWrongMm: 3, canalAxisMm: 8, strayMm: 6, strayDeg: 9, frameMm: 3, baseMm: 3.5 };
+
+/** Where the networks should look: a quick reading from the refined M1 points, from the clicks, or from what they found there. */
+function netFrame(net, g, r, pts, mmPerPx) {
+  let head = r.pts.m1head || pts.m1head, base = r.pts.m1base || pts.m1base;
+  const turn = (a, b, c, d) => { const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]]; return Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * 180 / Math.PI; };
+  const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * mmPerPx;
+  const at = (x, y) => (x < 0 || y < 0 || x > g.w - 1 || y > g.h - 1 ? NaN : samp(g, x, y));
+  const mid2 = ([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], base0 = base;
+  const read = (h, b, o) => { const q = netLandmarks(net, at, h, b, mmPerPx, o); q.ok = q.mm.every((p) => p.every(Number.isFinite)); q.doubt = q.ok ? q.pastSd + q.dastSd : Infinity; q.h = h; q.b = b;
+    // off the bone (or off the film) the networks agree with each other on nothing in particular: the trapezium must have its height,
+    // and the joint must lie on the film near the M1 base
+    if (q.ok) { const P = mid2(q.past), D = mid2(q.dast), t = off(P, D); if (t < 6 || t > 18 || Math.min(off(D, base0), off(D, pts.m1base)) > 15 || !Number.isFinite(at(D[0], D[1]))) q.doubt += 30; }
+    return q; };
+  // The refined M1 axis can slide onto a neighbour where bones overlap (thumb seen edge-on); but clicks can be well off too, and
+  // the refinement then puts them right. When the two disagree, the reading on which the networks agree better among themselves counts.
+  let n = read(head, base, { quick: true }), strayed = off(base, pts.m1base) > NET_LIMITS.strayMm || off(head, pts.m1head) > 2 * NET_LIMITS.strayMm || turn(base, head, pts.m1base, pts.m1head) > NET_LIMITS.strayDeg;
+  if (strayed) {
+    const c = read(pts.m1head, pts.m1base, { quick: true });
+    if (n.doubt <= c.doubt + 1) strayed = false;
+    else { n = c; head = pts.m1head; base = pts.m1base; }
+  }
+  // They read best with the joint in its usual place in the patch. When their own answer says it is not, read again from there.
+  for (let k = 0; k < 2 && n.ok; k++) {
+    const D = mid2(n.dast);
+    if (off(D, n.b) <= NET_LIMITS.frameMm && n.doubt <= 2 * NET_LIMITS.pastSd) break;
+    let u = [n.canal[2][0] - n.canal[0][0], n.canal[2][1] - n.canal[0][1]];
+    if (turn([0, 0], u, n.b, n.h) > 25) u = [n.h[0] - D[0], n.h[1] - D[1]];
+    const l = Math.hypot(...u) * mmPerPx, q = read([D[0] + u[0] / l * 44, D[1] + u[1] / l * 44], [D[0] + u[0] / l, D[1] + u[1] / l], { quick: true });
+    if (!(q.doubt <= n.doubt + 1)) break;
+    n = q;
+  }
+  return { n, head, base, clicks: pts, strayed, off, full: () => read(n.h, n.b, { first: n }) };
+}
+
+/** Replace the surfaces (and, where the wall finder has no answer, the canal) in r by the networks' full reading. */
+function useNet(r, fr, mmPerPx) {
+  const { head, strayed, off } = fr; let { base } = fr;
+  if (strayed) { delete r.pts.m1head; delete r.pts.m1base; r.m1.lengthMm = off(head, base); }
+  const n = fr.full();
+  if (!n.ok) return null;
+  const deg = (a, b) => { let d = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI; while (d > 90) d -= 180; while (d <= -90) d += 180; return d; };
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], mm = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * mmPerPx;
+  // the finder's remarks about the surfaces no longer apply
+  r.warnings = r.warnings.filter((w) => !/trapezial surface|scaphotrapezial joint/.test(w));
+  Object.assign(r.pts, { pastR: n.past[1], pastU: n.past[0], dastR: n.dast[1], dastU: n.dast[0], stt: mid(...n.past) });
+  const pd = Math.abs(deg(n.mm[0], n.mm[1]) - deg(n.mm[2], n.mm[3])), h = mm(mid(...n.past), mid(...n.dast));
+  r.m1.dastWidthMm = mm(...n.dast); r.m1.trapHeightMm = h;
+  const doubt = [];
+  if (n.pastSd > NET_LIMITS.pastSd) doubt.push(`the scaphotrapezial surface (PAST) reads differently by ±${n.pastSd.toFixed(0)}° between repeats`);
+  if (pd > NET_LIMITS.pastDast) doubt.push(`the two trapezial surfaces differ by ${pd.toFixed(0)}°`);
+  if (h < 6 || h > 18) doubt.push(`the trapezium measures ${h.toFixed(0)} mm between its surfaces (usually 8-14 mm)`);
+  if (doubt.length) r.warnings.push(`Uncertain cup direction: ${doubt.join('; ')}. Check both PAST points before using this plan.`);
+  if (n.dastSd > NET_LIMITS.dastSd) r.warnings.push('The distal trapezial surface is uncertain on this view: check both DAST points.');
+  // M1 base: the finder takes the nearest dark gap for the joint line; a sure reading of the distal surface outranks it
+  const D = mid(...n.dast), al = off(head, base) || 1, u = [(head[0] - base[0]) / al, (head[1] - base[1]) / al], along = ((D[0] - base[0]) * u[0] + (D[1] - base[1]) * u[1]) * mmPerPx * mmPerPx + 1;
+  if (n.dastSd <= NET_LIMITS.dastSd && !doubt.length && Math.abs(along) > NET_LIMITS.baseMm) {
+    base = [base[0] + u[0] * along, base[1] + u[1] * along]; r.pts.m1base = base; r.m1.lengthMm = off(head, base);
+    r.warnings = r.warnings.filter((w) => !/CMC joint not found/.test(w));
+  }
+  // canal: the wall finder measures it over many levels; the network steps in when the walls were not found, and warns when they disagree
+  // its canal line counts only when the reading is sure and the line runs inside the M1 (near the refined axis or the clicks);
+  // otherwise the plan falls back on the M1 axis
+  const wide = (a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return Math.max(...n.canal.map((c) => Math.abs((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / L)) * mmPerPx; };
+  const inside = !doubt.length && Math.min(wide(fr.base, head), wide(fr.clicks.m1base, fr.clicks.m1head)) < NET_LIMITS.canalAxisMm;
+  let apart = null;
+  if (r.pts.canalP && r.pts.canalD) {
+    const a = r.pts.canalP, b = r.pts.canalD, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    apart = Math.max(...n.canal.slice(1).map((c) => Math.abs(((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / L) * mmPerPx));
+    if (inside && apart > (strayed ? NET_LIMITS.canalApartMm : NET_LIMITS.canalWrongMm)) {
+      for (const k of ['canalR', 'canalU']) delete r.pts[k];
+      r.pts.canalP = n.canal[0]; r.pts.canalD = n.canal[2]; r.m1.canalMm = null; r.m1.axisKept = false;
+      r.warnings = r.warnings.filter((w) => !/canal walls|M1 shaft/.test(w));
+      r.warnings.push('The outline of the thumb metacarpal is not clear on this view (overlap?), so the width of the canal was not read. Place the two canal wall points by hand for the stem size.');
+    } else if (apart > NET_LIMITS.canalApartMm) r.warnings.push(`The middle of the canal is uncertain (two readings ${apart.toFixed(1)} mm apart): check the canal line on the film.`);
+  } else if (inside) { r.pts.canalP = n.canal[0]; r.pts.canalD = n.canal[2]; }
+  return { pastSd: n.pastSd, dastSd: n.dastSd, pastDastDeg: pd, trapHeightMm: h, canalApartMm: apart, strayed, spreadMm: n.spreadMm, canal: n.canal, uncertain: doubt.length > 0 };
 }

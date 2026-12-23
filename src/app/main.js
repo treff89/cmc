@@ -7,7 +7,7 @@ import { PdfDoc } from './pdf.js';
 import { SYSTEMS, SOURCES, val, neckOf } from '../cmc/implants.js';
 import { poseRotation, ROM_DEFAULTS } from '../cmc/kinematics.js';
 import { XR_LANDMARKS, xrPlan, xrDefaults, XR_FILL_MAX } from '../cmc/xrayplan.js';
-import { prepImage, xrAssist, XR_AUTO_KEYS } from '../cmc/xrauto.js';
+import { XR_AUTO_KEYS } from '../cmc/xrauto.js';
 import { drrPixel } from '../cmc/drr.js';
 import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
@@ -149,6 +149,7 @@ $('#btn-analyze').addEventListener('click', () => {
 
 // Large scans (both hands, whole arm, PET/CT): the user clicks the thumb base on a bone projection first.
 function showThumbPicker(m) {
+  // from the plan view (m.again): over the current plan, which stays until the new thumb is ready
   $('#progress').hidden = true;
   let box = $('#thumb-pick');
   if (box) box.remove();
@@ -157,17 +158,19 @@ function showThumbPicker(m) {
   const ctx = cv.getContext('2d'), id = ctx.createImageData(w, h);
   for (let i = 0; i < w * h; i++) { id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = gray[i]; id.data[4 * i + 3] = 255; }
   ctx.putImageData(id, 0, 0);
+  if (m.last) { ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.last[0], m.last[1], 9, 0, 2 * Math.PI); ctx.stroke(); ctx.font = '12px system-ui'; ctx.fillStyle = '#ffb347'; ctx.fillText('current', m.last[0] + 13, m.last[1] + 4); }
   cv.style.maxWidth = '100%'; cv.style.maxHeight = '70vh'; cv.style.objectFit = 'contain'; cv.style.cursor = 'crosshair'; cv.style.display = 'block'; cv.style.margin = '8px auto';
   cv.addEventListener('click', (e) => {
     const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * w, y = ((e.clientY - r.top) / r.height) * h;
     box.remove();
-    progress(0.15, 'Analysing the region around the thumb');
+    if (m.again) { if (st.impSel) closeImplantPop(); stopMotion(); hud('Analysing the region around the thumb'); } else progress(0.15, 'Analysing the region around the thumb');
     worker.postMessage({ type: 'analyze', seriesId: m.seriesId, pick: [x, y] });
   });
   box = el('div', { class: 'card', id: 'thumb-pick' },
-    el('h3', {}, 'Where is the thumb?'),
-    el('p', { class: 'small' }, `This scan covers ${m.extentMm.join(' × ')} mm of bone, more than a single hand or wrist. Click the base of the thumb you want to plan (the joint between the thumb metacarpal and the trapezium); a ${150} mm region around it is analysed.`),
+    el('h3', {}, m.again ? 'Which thumb?' : 'Where is the thumb?', el('span', { class: 'spacer' }), m.again ? el('button', { class: 'btn small ghost', onclick: () => box.remove() }, 'Cancel') : null),
+    m.again ? el('p', { class: 'small' }, 'Click the base of the thumb to plan. The new plan replaces the one on screen: save that one first if you want to keep it.') : el('p', { class: 'small' }, `This scan covers ${m.extentMm.join(' × ')} mm of bone, more than a single hand or wrist. Click the base of the thumb you want to plan (the joint between the thumb metacarpal and the trapezium); a ${150} mm region around it is analysed.`),
     cv);
+  if (m.again) { box.classList.add('pick-over'); $('#app').append(box); return; }
   $('#progress').before(box);
   box.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
@@ -189,6 +192,7 @@ worker.onmessage = (ev) => {
   else if (m.type === 'trimmed') onTrimmed(m.payload);
   else if (m.type === 'auto') { st.plan = { ...m.plan, lengthTarget: st.plan ? st.plan.lengthTarget : 0, edits: st.plan ? st.plan.edits : [], ...(st.plan && st.plan.fusion ? { fusion: st.plan.fusion } : {}) }; renderPanel(); requestEval(); }
   else if (m.type === 'xray') startXray(m.payload);
+  else if (m.type === 'xrassist') onXrAssist(m);
   else if (m.type === 'pickThumb') showThumbPicker(m);
   else if (m.type === 'apview') onApView(m);
 };
@@ -484,6 +488,7 @@ function setCtRadiograph(a, savedPts = null) {
   img2d.points = st.xr.pts;
   img2d.active = null;
   img2d.overlay = drawCtOverlay;
+  img2d.handles = null; img2d.onUndo = null; img2d.onRemember = null; img2d.auto = new Set(); img2d.focus = null; img2d.history = [];
   img2d.onChange = () => { renderPanel(); };
 }
 function onApView(m) {
@@ -778,7 +783,7 @@ function renderPanel() {
   if (!st.a) return;
   if (!st.a.ok || st.pickBones) {
     renderFusionHint(P);
-    P.append(el('div', { class: 'card' }, el('h3', {}, 'Identify the bones'), el('p', { class: 'small' }, 'Click the thumb metacarpal, then its trapezium piece(s), in the 3D view and choose what they are.'), ...(st.a.warnings || []).map((w) => el('div', { class: 'w' }, w))));
+    P.append(el('div', { class: 'card' }, el('h3', {}, 'Identify the bones'), el('p', { class: 'small' }, 'Click the thumb metacarpal, then its trapezium piece(s), in the 3D view and choose what they are.'), st.a.canRepick ? el('p', { class: 'small' }, 'Wrong region? ', el('button', { class: 'btn small', onclick: repickThumb }, 'Click the thumb base again')) : null, ...(st.a.warnings || []).map((w) => el('div', { class: 'w' }, w))));
     return;
   }
   const plan = st.plan, ev = st.ev, sys = SYSTEMS[plan.system] || SYSTEMS.touch;
@@ -786,6 +791,7 @@ function renderPanel() {
   if (st.view === 'xray') { renderApViewCard(P); renderLengthCard(P); renderWarnings(P); return; }
   if (st.view === 'motion') { renderMotion(P); renderWarnings(P); return; }
   renderFusionHint(P);
+  renderGlance(P);
   renderBoneQuality(P);
   renderFusionCard(P);
   // implant
@@ -823,7 +829,6 @@ function renderPanel() {
     el('p', { class: 'src' }, `Cup tilts relative to the ${ev && ev.cupInc ? (ev.cupInc.ref === 'PAST' ? 'proximal (scaphotrapezial) articular surface of the trapezium' : ev.cupInc.ref === 'PAST (estimated)' ? 'proximal articular surface of the trapezium, estimated from its shape (scaphoid not identified)' : 'distal trapezial surface') : 'trapezium'}; Brauns 2019: no dorsal tilt, radial/ulnar ≤ 20°.`)));
   renderLengthCard(P);
   renderChecks(P);
-  renderWarnings(P);
 }
 
 function renderApViewCard(P) {
@@ -839,10 +844,25 @@ function renderApViewCard(P) {
     el('p', { class: 'src' }, 'Standard AP view for the M1–M2 arch: thumb in about 45° of abduction (Duché & Trabelsi 2022). Rotation axes after Hollister 1992: flexion-extension through the trapezium, abduction-adduction through the M1 base.')));
 }
 
+/** The first card: is this plan sound? Four lines and whatever needs a look, before the settings. */
+function renderGlance(P) {
+  const ev = st.ev; if (!ev || !ev.cupCover) return;
+  const an = st.a.anatomy || {}, inc = ev.cupInc, tilt = inc ? Math.hypot(inc.ru, inc.dp) : NaN, past = inc && inc.ref.startsWith('PAST'), c = ev.cupCover, sc = ev.stemCentre, L = ev.length.lengtheningMm, tgt = st.plan.lengthTarget || 0;
+  const row = (cls, k, v, title) => el('div', { class: `gl ${cls}`, title }, el('span', { class: 'dot', 'aria-label': { good: 'fine', warn: 'check', bad: 'problem' }[cls] }), el('span', { class: 'k' }, k), el('span', { class: 'v' }, v));
+  const ws = [...(st.a.warnings || []).map((w) => ['note', w]), ...(ev.warnings || []).map((w) => ['bad', w]), ...(ev.notes || []).map((w) => ['note', w])], main = ws.filter(([k]) => k === 'bad').length + (st.a.warnings || []).length;
+  P.append(el('div', { class: 'card glance' },
+    el('h3', {}, 'Plan at a glance'),
+    row(!past || tilt > 10 ? 'bad' : tilt > 5 || an.pastEstimated ? 'warn' : 'good', 'Cup against the PAST', !past ? 'PAST not found' : `${tilt < 1 ? 'parallel' : `${fmt(tilt, 0, '°')} off parallel`}${an.pastEstimated ? ' (PAST estimated)' : ''}`, 'PAST: the proximal (scaphotrapezial) surface of the trapezium. 0° = parallel.'),
+    row(c.outsidePct > 5 ? 'bad' : c.outsidePct > 1 || c.thinPct > 15 ? 'warn' : 'good', 'Cup in bone', `${fmt(100 - (c.outsidePct || 0), 0, '%')} · ${fmt(ev.poleToSttMm, 1, ' mm')} below it`, 'Share of the cup surface inside the trapezium, and the bone left between the cup and the scaphotrapezial joint.'),
+    row(!sc || sc.meanMm > 1.5 || (ev.stemFill && ev.stemFill.fill > 1.08) ? 'bad' : sc.meanMm > 1 ? 'warn' : 'good', 'Stem in the canal', sc ? `${sc.meanMm.toFixed(1)} mm off centre · ${ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'} fill` : 'canal not measured', 'Mean distance of the stem axis from the middle of the canal over the length of the stem, and how much of the canal it fills at its tightest level.'),
+    row(L > tgt + 2.25 || L < tgt - 2 ? 'bad' : L > tgt + 2.05 ? 'warn' : 'good', 'Thumb length', `${sgn(L)}${tgt ? ` (target ${sgn(tgt)})` : ''}`, 'Lengthening of the thumb column.'),
+    ws.length ? el('details', { class: 'glw', open: main > 0 || st.glOpen || undefined, ontoggle: (e) => { st.glOpen = e.target.open; } }, el('summary', {}, main ? `${main} to check${ws.length > main ? `, ${ws.length - main} note${ws.length - main > 1 ? 's' : ''}` : ''}` : `${ws.length} note${ws.length > 1 ? 's' : ''}`), el('div', { class: 'warnings' }, ws.map(([k, w]) => el('div', { class: `w ${k}` }, w)))) : null));
+}
+
 function renderLengthCard(P) {
   const ev = st.ev, plan = st.plan;
   const L = ev ? ev.length.lengtheningMm : NaN, target = plan.lengthTarget || 0;
-  const cls = !Number.isFinite(L) ? '' : L > target + 2 ? 'bad' : L > target + 1 || L < target - 2 ? 'warn' : 'good';
+  const cls = !Number.isFinite(L) ? '' : L > target + 2.25 ? 'bad' : L > target + 1 || L < target - 2 ? 'warn' : 'good';
   const x = st.xr && st.xr.fromCT ? xrPlan(st.xr.pts, st.xr.mmPerPx, { ...xrDefaults(plan.system) }) : null;
   const arch = x && x.arch, led = x && x.ledoux;
   P.append(el('div', { class: 'card' },
@@ -877,7 +897,8 @@ function renderChecks(P) {
       el('span', { class: 'k' }, 'Cup tilt (radial / dorsal)'), el('span', { class: 'v' }, ev.cupInc ? `${fmt(ev.cupInc.ru, 0, '°')} / ${fmt(ev.cupInc.dp, 0, '°')} vs ${ev.cupInc.ref}` : '—'),
       el('span', { class: 'k' }, ev.poleToSttAlongAxis ? 'Trapezium beyond the cup pole (along its axis)' : 'Trapezium under the cup pole (to the STT joint)'), el('span', { class: `v ${ev.poleToSttMm < 2 ? 'bad' : ''}` }, fmt(ev.poleToSttMm, 1, ' mm')),
       el('span', { class: 'k' }, `Stem ${ev.ids.stem}: canal fill`), el('span', { class: `v ${ev.stemFill && ev.stemFill.fill > 1.08 ? 'bad' : ''}` }, ev.stemFill ? fmt(100 * ev.stemFill.fill, 0, '%') : '—'),
-      el('span', { class: 'k' }, 'TRAST angle / M2 facet'), el('span', { class: `v ${an.trastAngle >= 35 ? 'warn' : ''}` }, `${fmt(an.trastAngle, 0, '°')} / ${fmt(an.m2facetMm, 1, ' mm')}`),
+      el('span', { class: 'k' }, 'Stem from the middle of the canal (mean / worst)'), el('span', { class: `v ${ev.stemCentre && ev.stemCentre.meanMm > 1.5 ? 'bad' : ''}` }, ev.stemCentre ? `${ev.stemCentre.meanMm.toFixed(1)} / ${ev.stemCentre.maxMm.toFixed(1)} mm` : '—'),
+      el('span', { class: 'k' }, 'TRAST angle / M2 facet'), el('span', { class: 'v', title: 'TRAST angle: how far the trapezoid facet leans in under the cup, from the normal of the proximal surface. Perforation towards the trapezoid is likelier from 35° and with an M2 facet under 5 mm (Van Royen 2024).' }, `${fmt(an.trastAngle, 0, '°')} / ${fmt(an.m2facetMm, 1, ' mm')}`),
       el('span', { class: 'k' }, 'Pre-op subluxation of M1'), el('span', { class: 'v' }, fmt(an.subluxationMm, 1, ' mm')))));
 }
 
@@ -931,9 +952,28 @@ function seeThroughChip() {
   return el('button', { class: `chip ${on ? 'on' : ''}`, title: 'Semi-transparent bones: see the implant against the cortices', onclick: () => { viewer.setBoneOpacity(on ? 1 : 0.5); renderTools(); } }, 'See-through bones');
 }
 
+/** Large scans: choose the other thumb, or a better spot, without opening the files again. */
+function repickThumb() { worker.postMessage({ type: 'repick' }); }
+
 function renderTools() {
   const t = $('#view-tools'); t.innerHTML = '';
-  if (st.mode !== 'ct' || !st.a || !st.a.ok) return;
+  if (st.mode === 'xray' && st.xr) {
+    const x = st.xr;
+    t.append(el('div', { class: 'chips' },
+      el('button', { class: 'chip', title: 'Zoom out', onclick: () => img2d.zoom(1 / 1.3) }, '−'),
+      el('button', { class: 'chip', title: 'Zoom in', onclick: () => img2d.zoom(1.3) }, '+'),
+      el('button', { class: 'chip', onclick: () => img2d.fit() }, 'Whole image'),
+      el('button', { class: 'chip', onclick: () => xrZoom(null, 8) }, 'Thumb base'),
+      el('button', { class: 'chip', title: 'Ctrl+Z', onclick: xrUndo }, 'Undo'),
+      el('button', { class: `chip ${x.hideImplant ? '' : 'on'}`, onclick: () => { x.hideImplant = !x.hideImplant; img2d.draw(); renderTools(); } }, 'Implant'),
+      el('button', { class: `chip ${img2d.labelsOn ? 'on' : ''}`, onclick: () => { img2d.labelsOn = !img2d.labelsOn; img2d.draw(); renderTools(); } }, 'Labels'),
+      el('label', { class: 'small tool-range' }, 'Contrast', el('input', { type: 'range', min: 0.6, max: 3, step: 0.1, value: img2d.contrast, oninput: (e) => { img2d.contrast = +e.target.value; img2d.renderImage(); } })),
+      el('label', { class: 'small tool-range' }, 'Brightness', el('input', { type: 'range', min: -90, max: 90, step: 5, value: img2d.bright, oninput: (e) => { img2d.bright = +e.target.value; img2d.renderImage(); } }))));
+    return;
+  }
+  if (st.mode !== 'ct' || !st.a) return;
+  const other = st.a.canRepick ? el('button', { class: 'chip', title: 'Plan the other thumb in this scan, or click the thumb base again', onclick: repickThumb }, 'Other thumb') : null;
+  if (!st.a.ok) { if (other) t.append(el('div', { class: 'chips' }, other)); return; }
   if (st.view === 'plan') {
     t.append(el('div', { class: 'chips' },
       el('button', { class: `chip ${!st.preop ? 'on' : ''}`, onclick: () => { st.preop = false; viewer.setMode('plan'); renderTools(); } }, 'Planned'),
@@ -944,7 +984,7 @@ function renderTools() {
       el('button', { class: 'chip', onclick: () => viewer.frameView('radial') }, 'Radial'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('dorsal') }, 'Dorsal'),
       el('button', { class: 'chip', onclick: () => viewer.frameView('distal') }, 'Axial'),
-      el('button', { class: `chip ${st.pickBones ? 'on' : ''}`, onclick: () => { st.pickBones = !st.pickBones; renderTools(); if (st.pickBones) toast('Click a bone to re-assign it (M1 or trapezium).', 'note'); } }, 'Fix bones')));
+      el('button', { class: `chip ${st.pickBones ? 'on' : ''}`, onclick: () => { st.pickBones = !st.pickBones; renderTools(); if (st.pickBones) toast('Click a bone to re-assign it (M1 or trapezium).', 'note'); } }, 'Fix bones'), other));
   } else if (st.view === 'motion') {
     t.append(el('div', { class: 'chips' },
       el('button', { class: `chip ${anim ? 'on' : ''}`, onclick: playCircumduction }, anim ? 'Pause motion' : 'Play motion'),
@@ -1012,7 +1052,7 @@ function startXray(img) {
   const settings = { ...xrDefaults('touch') };
   const mm = img.mmPerPx ? img.mmPerPx / (img.spacingKind === 'imager' ? settings.magnification : 1) : null;
   st.xr = { img, mmPerPx: mm, pts: {}, settings, calib: null, fromCT: false };
-  if (st.pendingPlan && st.pendingPlan.xr) { Object.assign(st.xr, st.pendingPlan.xr); st.pendingPlan = null; }
+  if (st.pendingPlan && st.pendingPlan.xr) { loadXrPlan(st.pendingPlan.xr); st.pendingPlan = null; }
   $('#case-title').textContent = `X-ray${/^[LR]$/.test(img.laterality || '') ? ` · ${img.laterality === 'L' ? 'left' : img.laterality === 'R' ? 'right' : img.laterality}` : ''}${img.view ? ` · ${img.view}` : ''}`;
   for (const b of document.querySelectorAll('.vbtn')) b.hidden = b.dataset.view !== 'xray';
   setView('xray');
@@ -1020,38 +1060,141 @@ function startXray(img) {
   // calibration points are optional: an image without pixel spacing can also be scaled from the M2 length
   img2d.defs = [{ key: 'cal1', label: 'Calibration: first end of a known length', short: 'cal', color: '#4ecb8f', optional: true }, { key: 'cal2', label: 'Calibration: second end', short: 'cal', color: '#4ecb8f', optional: true }, ...XR_LANDMARKS];
   img2d.points = st.xr.pts;
+  img2d.history = []; img2d.last = null; img2d.focus = null;
   img2d.advance();
   img2d.overlay = drawXrOverlay;
-  img2d.onChange = (final, key, placed) => { if (final && key) xrAfterEdit(key, placed); renderPanel(); };
-  renderPanel();
+  img2d.handles = xrHandles; img2d.onHandle = xrDragImplant; img2d.onUndo = xrUndo; img2d.onRemember = xrRemember;
+  let queued = 0;
+  img2d.onChange = (final, key, placed) => {
+    if (final && key) xrAfterEdit(key, placed);
+    if (final) renderPanel(); else if (!queued) queued = requestAnimationFrame(() => { queued = 0; renderPanel(); });
+  };
+  xrMarks();
+  renderPanel(); renderTools();
+}
+
+/** A saved X-ray plan. Plans from before 2026-12-23 have no PAST edges and no stem shift: they open as they were (cup on the distal surface). */
+function loadXrPlan(d) { const x = st.xr; Object.assign(x, d, { settings: { ...xrDefaults((d.settings && d.settings.system) || 'touch'), ...(d.settings || {}) }, check: null, checked: d.checked || (d.pts && !d.pts.pastR ? [...XR_AUTO_KEYS] : []) }); }
+
+/** Points found automatically and not yet confirmed are drawn hollow. */
+const xrUnchecked = () => { const x = st.xr; return (x.auto || []).filter((k) => x.pts[k] && !(x.checked || []).includes(k)); };
+function xrMarks() { img2d.auto = new Set(st.xr.fromCT ? [] : xrUnchecked()); const c = XR_CHECKS[st.xr.check]; img2d.focus = c ? new Set(c.keys) : null; img2d.draw(); xrHint(); }
+
+// The guided check of the automatic points, in the order they matter for the plan.
+const XR_CHECKS = [
+  { keys: ['pastR', 'pastU'], title: 'Scaphotrapezial surface (PAST)', text: 'The orange line must lie on the proximal surface of the trapezium, facing the scaphoid. The cup is set parallel to it, so its direction matters most.' },
+  { keys: ['dastR', 'dastU'], title: 'Distal surface of the trapezium', text: 'The two yellow points mark the radial and ulnar edges of the surface facing the metacarpal. They set where the cup sits and how deep, not its tilt. Leave osteophytes out.' },
+  { keys: ['canalP', 'canalD', 'canalR', 'canalU'], title: 'Metacarpal canal', text: 'The dashed line must run down the middle of the dark canal. The two wall points sit on the inner borders of the cortex at the narrowest level: they choose the stem size.' },
+];
+function xrCheck(i) {
+  const x = st.xr;
+  if (i != null && i > 0 && x.check != null) { x.checked = [...new Set([...(x.checked || []), ...XR_CHECKS[Math.min(i, XR_CHECKS.length) - 1].keys, ...(i === 1 ? ['stt'] : [])])]; }
+  x.check = i != null && i < XR_CHECKS.length ? i : null;
+  img2d.active = null;
+  if (x.check != null) { xrZoom(XR_CHECKS[x.check].keys, 14); xrNextMissing(); }
+  else if (i != null) xrZoom(null, 8);
+  xrMarks(); renderPanel();
+}
+/** During the check: the next point of this step that was not found has to be placed by hand. */
+function xrNextMissing() { const c = XR_CHECKS[st.xr.check]; if (c) img2d.active = c.keys.find((k) => !st.xr.pts[k] && !(XR_LANDMARKS.find((d) => d.key === k) || {}).optional) || null; }
+/** Zoom to some landmarks (all of the thumb base by default) with a margin in mm. */
+function xrZoom(keys, padMm) {
+  const x = st.xr, all = ['m1head', 'm1base', ...XR_AUTO_KEYS], ps = (keys || all).map((k) => x.pts[k]).filter(Boolean), r = keys ? null : xrResult();
+  if (r && r.ok) ps.push(r.shapes.stemLine[1]); // the stem tip and its handle too
+  if (ps.length < 2) { if (keys) xrZoom(null, 8); else img2d.fit(); return; }
+  const L = Math.hypot(...[0, 1].map((k) => (x.pts.m1head && x.pts.m1base ? x.pts.m1head[k] - x.pts.m1base[k] : 0))), mm = x.mmPerPx || M1_ASSIST_LEN_MM / Math.max(1, L), m = padMm / mm;
+  img2d.fit([Math.min(...ps.map((p) => p[0])) - m, Math.min(...ps.map((p) => p[1])) - m, Math.max(...ps.map((p) => p[0])) + m, Math.max(...ps.map((p) => p[1])) + m]);
+}
+
+/** The networks' own readings of the PAST disagree, or make no anatomical sense. */
+const xrDoubt = () => { const n = st.xr.assist && st.xr.assist.info && st.xr.assist.info.net; return !!(n && n.uncertain) && (st.xr.auto || []).includes('pastR'); };
+/** One line on the image that says what to do next. */
+function xrHint() {
+  const h = $('#xr-hud'), x = st.xr; if (!h) return;
+  h.innerHTML = '';
+  if (!x || x.fromCT || st.mode !== 'xray') return;
+  const n = xrUnchecked().length, c = XR_CHECKS[x.check];
+  const miss = c && img2d.active && !x.pts[img2d.active] ? XR_LANDMARKS.find((d) => d.key === img2d.active) : null;
+  if (c) h.append(el('b', {}, `${x.check + 1} of ${XR_CHECKS.length} · ${c.title}`), el('div', {}, c.text), x.check === 0 && xrDoubt() ? el('div', { class: 'w bad' }, 'The computer is unsure of this line on this film. Judge it yourself, or use a true AP (Robert) view.') : '', miss ? el('div', { class: 'w warn' }, `Not found automatically. Click: ${miss.label}.`) : '', el('div', { class: 'row gap' }, el('button', { class: 'btn small primary', disabled: !!miss, onclick: () => xrCheck(x.check + 1) }, 'This is right'), el('span', { class: 'small muted' }, 'or drag a point to correct it'), el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => xrCheck(null) }, 'Stop')));
+  else if (!x.pts.m1head) h.append(el('b', {}, 'Click the head of the thumb metacarpal'), el('div', {}, 'Its far end, at the MCP joint.'));
+  else if (!x.pts.m1base) h.append(el('b', {}, 'Now click its base'), el('div', {}, 'The middle of the joint surface facing the trapezium. The rest is found automatically.'));
+  else if (x.busy) h.append(el('b', {}, 'Finding the joint surfaces and the canal…'), el('div', {}, 'This takes a few seconds.'));
+  else if (n) h.append(el('b', {}, `${n} automatic points to check`), el('div', { class: 'row gap' }, el('button', { class: 'btn small primary', onclick: () => xrCheck(0) }, 'Check them'), el('span', { class: 'small muted' }, 'three quick steps')));
+}
+
+// Undo covers the landmarks and the implant settings together.
+function xrRemember() { const x = st.xr; img2d.history[img2d.history.length - 1] = JSON.stringify({ pts: x.pts, settings: x.settings, manual: x.manual, auto: x.auto, checked: x.checked, assist: x.assist }); }
+function xrUndo() {
+  const x = st.xr, h = img2d.history.pop();
+  if (!h || !x || x.fromCT) { toast('Nothing to undo.', 'note'); return; }
+  const was = JSON.parse(h);
+  x.busy = 0; // a search still running belongs to the undone step
+  Object.assign(x, { settings: was.settings, manual: was.manual, auto: was.auto, checked: was.checked, assist: was.assist });
+  for (const k of Object.keys(x.pts)) delete x.pts[k];
+  Object.assign(x.pts, was.pts);
+  img2d.advance(); if (x.check != null) xrNextMissing(); xrMarks(); renderPanel(); renderTools();
+}
+
+/** The cup and the stem can be dragged on the film: along the joint line for the cup, across the canal for the stem, by its tip to turn it. */
+function xrHandles() {
+  const x = st.xr; if (!x || x.fromCT || x.check != null || img2d.active || x.hideImplant) return [];
+  const r = xrResult(); if (!r.ok) return [];
+  const [a, b] = r.shapes.stemLine;
+  return [{ key: 'cup', p: r.shapes.cupMid, color: '#5fd7a0' }, { key: 'stem', p: [a[0] * 0.6 + b[0] * 0.4, a[1] * 0.6 + b[1] * 0.4], color: '#5fd7a0' }, { key: 'tip', p: b, color: '#5fd7d7' }];
+}
+let xrGrab = null;
+function xrDragImplant(key, dx, dy, phase) {
+  const x = st.xr, s = x.settings;
+  if (phase === 'start') { img2d.remember(); xrGrab = { s: { ...s }, r: xrResult() }; return; }
+  if (phase === 'end' || !xrGrab) { xrGrab = null; hud(null); renderPanel(); renderTools(); return; }
+  const k = x.mmPerPx, { s: s0, r } = xrGrab, q = (v, st) => Math.round(v / st) * st, d = [dx * k, dy * k];
+  const [c0, c1] = r.shapes.cupLine, [t0, t1] = r.shapes.stemLine, un = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+  if (key === 'cup') { const e = un(c0, c1); s.cupShift = q((s0.cupShift || 0) + d[0] * e[0] + d[1] * e[1], 0.25); hud(`Cup moved ${sgn(s.cupShift, 2)} along the joint`); }
+  const u = un(t0, t1), w = [-u[1], u[0]], side = d[0] * w[0] + d[1] * w[1];
+  if (key === 'stem') { s.stemShift = q((s0.stemShift || 0) + side, 0.25); hud(`Stem moved ${sgn(s.stemShift, 2)} across the canal`); }
+  if (key === 'tip') { s.stemTilt = q((s0.stemTilt || 0) + Math.atan2(side, Math.hypot(t1[0] - t0[0], t1[1] - t0[1]) * k) * 180 / Math.PI, 0.5); hud(`Stem turned ${fmt(s.stemTilt, 1)}°`); }
+  img2d.draw();
 }
 
 // Landmark assistant: once both M1 points are down, the canal, DAST and STT points are found along the M1 axis.
 // Points the user placed or moved by hand are kept; the others follow when an M1 point is moved.
-let xrPrep = null;
 const M1_ASSIST_LEN_MM = 45;
 const M2_LEN_MM = 66; // mean adult second metacarpal length, for an anatomical scale estimate // assumed M1 length, used only to size the search when the image is not calibrated
 function xrAfterEdit(key, placed) {
   const x = st.xr;
   if (x.fromCT) return;
   x.manual = x.manual || [];
-  if (XR_AUTO_KEYS.includes(key)) { if (!x.manual.includes(key)) x.manual.push(key); x.auto = (x.auto || []).filter((k) => k !== key); return; }
-  if ((key === 'm1head' || key === 'm1base') && x.pts.m1head && x.pts.m1base) runXrAssist({ snap: placed });
+  if (XR_AUTO_KEYS.includes(key)) { if (!x.manual.includes(key)) x.manual.push(key); x.auto = (x.auto || []).filter((k) => k !== key); if (x.check != null) xrNextMissing(); xrMarks(); return; }
+  if ((key === 'm1head' || key === 'm1base') && x.pts.m1head && x.pts.m1base) { if (placed) x.zoomAfter = true; runXrAssist({ snap: placed }); }
+  xrMarks(); renderTools();
 }
 
+// The landmarks are found in the worker, so the page stays responsive (a second on a computer, a few on a phone or a small board).
+let xrSeq = 0, xrSent = null;
 function runXrAssist({ snap = false, reset = false } = {}) {
   const x = st.xr, p = x.pts;
   if (!p.m1head || !p.m1base) { toast('Place the M1 head and base first.', 'bad'); return; }
-  if (reset) x.manual = [];
-  try {
-    if (!xrPrep || xrPrep.img !== x.img) xrPrep = { img: x.img, ...prepImage(x.img) };
-    const mm = x.mmPerPx || M1_ASSIST_LEN_MM / Math.max(1, Math.hypot(p.m1head[0] - p.m1base[0], p.m1head[1] - p.m1base[1]));
-    const r = xrAssist(xrPrep.f, p, mm, { snap, keep: new Set(x.manual || []), inverted: x.inverted ?? null });
-    Object.assign(p, r.pts);
-    x.auto = Object.keys(r.pts).filter((k) => XR_AUTO_KEYS.includes(k));
-    x.assist = { warnings: r.warnings, info: r.info };
-    img2d.advance(); img2d.draw();
-  } catch (e) { x.assist = { warnings: [`Automatic landmarks failed (${e.message}): place them by hand.`], info: null }; }
+  if (reset) { img2d.remember(); x.manual = []; }
+  const mm = x.mmPerPx || M1_ASSIST_LEN_MM / Math.max(1, Math.hypot(p.m1head[0] - p.m1base[0], p.m1head[1] - p.m1base[1]));
+  const image = xrSent === x.img ? null : { w: x.img.w, h: x.img.h, gray: x.img.gray.slice() }; xrSent = x.img;
+  x.busy = ++xrSeq;
+  worker.postMessage({ type: 'xrassist', seq: x.busy, image, pts: { m1head: [...p.m1head], m1base: [...p.m1base] }, mm, snap, keep: [...(x.manual || [])], inverted: x.inverted ?? null }, image ? [image.gray.buffer] : []);
+  xrMarks(); renderPanel();
+}
+
+function onXrAssist(m) {
+  const x = st.xr; if (!x || x.busy !== m.seq) return; // superseded by a later edit or another image
+  x.busy = 0;
+  if (m.error) x.assist = { warnings: [`Automatic landmarks failed (${m.error}): place them by hand.`], info: null };
+  else {
+    const mine = new Set(x.manual || []), pts = Object.fromEntries(Object.entries(m.result.pts).filter(([k]) => !mine.has(k))); // points placed meanwhile stay
+    Object.assign(x.pts, pts);
+    x.auto = Object.keys(pts).filter((k) => XR_AUTO_KEYS.includes(k)); x.checked = []; x.check = null;
+    x.assist = { warnings: m.result.warnings, info: m.result.info };
+    img2d.advance();
+  }
+  if (x.zoomAfter) { x.zoomAfter = false; xrZoom(null, 8); }
+  xrMarks(); renderPanel(); renderTools();
 }
 
 function xrResult() {
@@ -1061,14 +1204,19 @@ function xrResult() {
 }
 
 function drawXrOverlay(c, P, dpr) {
-  const r = st.xr && xrResult();
-  if (!r || !r.ok) return;
+  const r = st.xr && xrResult(), hide = st.xr && st.xr.hideImplant;
+  if (!r) return;
   const poly = (pts, fill, stroke) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(...P(p)) : c.moveTo(...P(p)))); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) { c.strokeStyle = stroke; c.lineWidth = 1.5 * dpr; c.stroke(); } };
   const line = (a, b, col, w = 1.5, dash = null) => { c.beginPath(); c.moveTo(...P(a)); c.lineTo(...P(b)); c.strokeStyle = col; c.lineWidth = w * dpr; if (dash) c.setLineDash(dash.map((x) => x * dpr)); c.stroke(); c.setLineDash([]); };
-  const s = r.shapes;
-  line(s.axis[0], s.axis[1], 'rgba(127,180,255,0.7)', 1, [4, 3]);
+  if (!r.ok) return;
+  const s = r.shapes, chk = st.xr.check;
+  line(s.dastLine[0], s.dastLine[1], 'rgba(240,194,122,0.9)', chk === 1 ? 2 : 1, chk === 1 ? null : [4, 3]);
+  if (s.pastLine) line(s.pastLine[0], s.pastLine[1], '#ff9f43', 2);
+  line(s.stemLine[0], s.stemLine[1], 'rgba(95,215,215,0.9)', 1, [5, 4]);
+  if (hide || chk != null) return; // the films alone, or while the points are checked
+  line(s.axis[0], s.axis[1], 'rgba(127,180,255,0.5)', 1, [2, 4]);
   line(s.cut[0], s.cut[1], '#ff8a65', 2);
-  line(s.dastLine[0], s.dastLine[1], 'rgba(240,194,122,0.8)', 1, [4, 3]);
+  line(s.cupLine[0], s.cupLine[1], '#5fd7a0', 1.5);
   poly(s.cup, 'rgba(220,230,240,0.55)', '#e6edf3');
   poly(s.stem, 'rgba(190,200,210,0.45)', '#cfd8e0');
   line(s.neck[0], s.neck[1], '#e6edf3', 3);
@@ -1082,7 +1230,7 @@ function renderXrayPanel(P) {
   const x = st.xr, r = xrResult(), sysKey = x.settings.system, sys = SYSTEMS[sysKey];
   const upd = (fn) => { fn(); img2d.draw(); renderPanel(); };
   // calibration
-  const calib = el('div', { class: 'card' }, el('h3', {}, 'Calibration'),
+  const calib = el('details', { class: 'card fold', open: !x.mmPerPx || !!x.openCal, ontoggle: (e) => { x.openCal = e.target.open; } }, el('summary', {}, el('h3', {}, 'Calibration'), el('span', { class: 'small muted' }, x.mmPerPx ? `${x.mmPerPx.toFixed(3)} mm per pixel${x.scaleEst ? ' (estimated)' : ''}` : 'needed')),
     el('p', { class: 'small' }, x.mmPerPx ? `${x.mmPerPx.toFixed(4)} mm per pixel ${x.calib ? '(from your known length)' : x.img.spacingKind === 'imager' ? `(detector spacing ÷ magnification ${x.settings.magnification})` : x.img.spacingKind === 'pixel' ? '(DICOM pixel spacing)' : ''}` : 'Not calibrated: place the two calibration points on an object of known size (marker ball, ruler) and enter its length.'),
     el('div', { class: 'grid2' },
       field('Known length (mm)', num(x.calib || 0, 0.5, (v) => upd(() => { x.calib = v > 0 ? v : null; }))),
@@ -1091,19 +1239,21 @@ function renderXrayPanel(P) {
       el('p', { class: 'small muted' }, 'No ruler or marker? Estimate the scale from the second metacarpal (place M2 base and head): an adult M2 is about 66 mm long (SD ≈ 4 mm), so the estimate is within about ±7%. A post-operative film can instead be calibrated on the cup rim with the known cup diameter.'),
       el('button', { class: 'btn small', disabled: !(x.pts.m2base && x.pts.m2head), onclick: () => upd(() => { const d = Math.hypot(x.pts.m2head[0] - x.pts.m2base[0], x.pts.m2head[1] - x.pts.m2base[1]); if (d > 5) { x.mmPerPx = M2_LEN_MM / d; x.scaleEst = 'm2'; } }) }, `Estimate from M2 (${M2_LEN_MM} mm)`),
       x.scaleEst === 'm2' ? el('div', { class: 'w warn' }, `Scale estimated from an assumed M2 length of ${M2_LEN_MM} mm: sizes and lengths are approximate (±7%).`) : null) : null);
-  P.append(calib);
   // landmarks
-  const steps = el('div', { class: 'steps' }, img2d.defs.map((d) => el('button', { class: `${x.pts[d.key] ? 'done' : ''} ${img2d.active === d.key ? 'on' : ''}`, onclick: () => { img2d.active = d.key; img2d.draw(); renderPanel(); } }, `${d.label}${d.optional ? ' (optional)' : ''}${(x.auto || []).includes(d.key) ? ' · auto' : ''}`)));
+  const need = !!img2d.active || !r.ok, steps = el('details', { class: 'fold', open: need || !!x.openPts, ontoggle: (e) => { if (!need) x.openPts = e.target.open; } }, el('summary', {}, el('span', { class: 'small' }, `All points (${Object.keys(x.pts).filter((k) => !k.startsWith('cal')).length} placed)`)), el('div', { class: 'steps' }, img2d.defs.map((d) => el('button', { class: `${x.pts[d.key] ? 'done' : ''} ${img2d.active === d.key ? 'on' : ''}`, onclick: () => { img2d.active = img2d.active === d.key ? null : d.key; img2d.last = x.pts[d.key] ? d.key : img2d.last; img2d.draw(); renderPanel(); } }, `${d.label}${d.optional ? ' (optional)' : ''}${xrUnchecked().includes(d.key) ? ' · auto, check' : ''}`))));
   const asst = !x.fromCT && x.pts.m1head && x.pts.m1base ? el('div', { class: 'assist' },
     el('div', { class: 'row' },
-      el('button', { class: 'btn small', onclick: () => { runXrAssist({ reset: true }); renderPanel(); } }, 'Re-place canal, DAST, STT from M1'),
-      el('label', { class: 'small' }, el('input', { type: 'checkbox', checked: !!(x.assist && x.assist.info && x.assist.info.inverted), onchange: (e) => { x.inverted = e.target.checked; runXrAssist(); renderPanel(); } }), ' bone is dark (inverted image)')),
+      el('button', { class: 'btn small', disabled: !!x.busy, onclick: () => runXrAssist({ reset: true }) }, 'Find the points again'),
+      el('label', { class: 'small' }, el('input', { type: 'checkbox', checked: !!(x.assist && x.assist.info && x.assist.info.inverted), onchange: (e) => { x.inverted = e.target.checked; runXrAssist(); } }), ' bone is dark (inverted image)')),
     x.assist && x.assist.warnings.length ? el('div', { class: 'warnings' }, x.assist.warnings.map((w) => el('div', { class: 'w warn' }, w))) : null,
-    el('p', { class: 'small muted' }, 'Points marked auto were found from the two M1 points: check each one and drag it if needed. A point you move stays where you put it.')) : null;
-  P.append(el('div', { class: 'card' }, el('h3', {}, 'Landmarks', el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => { for (const k of Object.keys(x.pts)) delete x.pts[k]; x.manual = []; x.auto = []; x.assist = null; img2d.advance(); img2d.draw(); renderPanel(); } }, 'Clear')), el('p', { class: 'small muted' }, img2d.active ? `Click: ${img2d.defs.find((d) => d.key === img2d.active).label}` : 'All required landmarks placed. Click a step to re-place it, or drag points.'), asst, steps));
+    xrUnchecked().length ? el('div', { class: 'w note' }, `${xrUnchecked().length} points were found automatically (hollow on the image) and are not checked yet. `, el('button', { class: 'btn small', onclick: () => xrCheck(0) }, 'Check them')) : el('p', { class: 'small muted' }, 'All automatic points checked or placed by hand.'),
+    el('p', { class: 'small muted' }, 'Drag a point to move it; the arrow keys nudge the last one. A point you move stays where you put it. Ctrl+Z undoes.')) : null;
+  const cards = {}; // shown in this order: what to do, what comes out, the implant, the scale
+  if (!x.mmPerPx) P.append(calib);
+  cards.pts = (el('div', { class: 'card' }, el('h3', {}, 'Landmarks', el('span', { class: 'spacer' }), el('button', { class: 'btn small ghost', onclick: () => { img2d.remember(); for (const k of Object.keys(x.pts)) delete x.pts[k]; x.manual = []; x.auto = []; x.checked = []; x.check = null; x.assist = null; x.busy = 0; img2d.advance(); xrMarks(); renderPanel(); } }, 'Clear')), el('p', { class: 'small muted' }, img2d.active ? `Click: ${img2d.defs.find((d) => d.key === img2d.active).label}` : 'All required landmarks placed. Click a step to re-place it, or drag points.'), asst, steps));
   // implant
   const s = x.settings;
-  P.append(el('div', { class: 'card' }, el('h3', {}, 'Implant'),
+  cards.implant = (el('div', { class: 'card' }, el('h3', {}, 'Implant'),
     field('System', select(Object.values(SYSTEMS).map((q) => ({ value: q.key, label: `${q.name} — ${q.maker}` })), sysKey, (v) => upd(() => { Object.assign(s, xrDefaults(v), { magnification: s.magnification, lengthTarget: s.lengthTarget }); }))),
     el('div', { class: 'grid2' },
       field('Cup', select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)}` })), s.cup, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, s.cup)); s.cup = v; if ((s.cupProud ?? was) === was) s.cupProud = cupProudDefault(cupOf(sys, v)); }))),
@@ -1114,32 +1264,42 @@ function renderXrayPanel(P) {
       field('Trapezial resection below the surface (mm)', num(s.cupDepth, 0.5, (v) => upd(() => { s.cupDepth = v; }))),
       field('Cup proud above the cut (mm)', num(s.cupProud ?? 0, 0.25, (v) => upd(() => { s.cupProud = v; }))),
       field('Stem proud above the M1 cut (mm)', num(s.stemProud ?? 0, 0.25, (v) => upd(() => { s.stemProud = v; }))),
-      field('Cup tilt (°)', num(s.cupTilt, 1, (v) => upd(() => { s.cupTilt = v; }))),
+      field('Cup tilt from parallel to the PAST (°)', num(s.cupTilt, 1, (v) => upd(() => { s.cupTilt = v; }))),
+      field('Cup shift along the joint (mm)', num(s.cupShift || 0, 0.5, (v) => upd(() => { s.cupShift = v; }))),
+      field('Stem shift across the canal (mm)', num(s.stemShift || 0, 0.25, (v) => upd(() => { s.stemShift = v; }))),
+      field('Stem tilt from the canal axis (°)', num(s.stemTilt || 0, 0.5, (v) => upd(() => { s.stemTilt = v; }))),
       field('Target lengthening (mm)', num(s.lengthTarget, 0.5, (v) => upd(() => { s.lengthTarget = v; })))),
+    s.cupTilt || s.cupShift || s.stemShift || s.stemTilt ? el('button', { class: 'btn small', onclick: () => { img2d.remember(); upd(() => { s.cupTilt = s.cupShift = s.stemShift = s.stemTilt = 0; }); } }, 'Back to automatic position') : el('p', { class: 'small muted' }, 'Drag the green squares on the image to move the cup or stem, the blue one to turn the stem.'),
     r.stemFits && r.stemFits.length ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...r.stemFits.map((f) => el('th', {}, f.id))), el('tr', {}, el('td', {}, 'canal fill'), ...r.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= XR_FILL_MAX ? 'ok' : '' }, Number.isFinite(f.fill) ? `${Math.round(100 * f.fill)}%` : '—')))) : null,
     el('p', { class: 'src' }, `${sys.srcNote} Neck offset: a 15° neck turned toward the palm is seen almost end-on on an AP view (0°) and fully on a lateral view (±90° → ±15°).`)));
   if (r.ok) {
     const L = r.mm.lengthening, tgt = s.lengthTarget || 0;
-    P.append(el('div', { class: 'card' }, el('h3', {}, 'Result'),
+    cards.result = (el('div', { class: 'card' }, el('h3', {}, 'Result'),
+      xrUnchecked().length ? el('div', { class: 'w note' }, 'Provisional: the automatic points have not been checked yet.') : null,
       el('div', { class: 'kv' },
+        el('span', { class: 'k' }, r.cupRef === 'PAST' ? 'Cup angle to the PAST (0° = parallel)' : 'Cup reference'), el('span', { class: `v ${r.cupRef !== 'PAST' ? 'warn' : r.deg.cupPast > 10 ? 'bad' : r.deg.cupPast > 5 ? 'warn' : 'good'}` }, r.cupRef === 'PAST' ? fmt(r.deg.cupPast, 0, '°') : 'distal surface'),
+        el('span', { class: 'k' }, 'Stem from the middle of the canal (isthmus)'), el('span', { class: `v ${r.mm.stemOff == null ? '' : r.mm.stemOff > 1.5 ? 'bad' : r.mm.stemOff > 1 ? 'warn' : 'good'}` }, r.mm.stemOff == null ? '—' : fmt(r.mm.stemOff, 1, ' mm')),
         el('span', { class: 'k' }, 'Lengthening'), el('span', { class: `v ${L > tgt + 2 ? 'bad' : L > tgt + 1 || L < tgt - 2 ? 'warn' : 'good'}` }, sgn(L)),
         el('span', { class: 'k' }, 'Lateral translation of M1'), el('span', { class: 'v' }, fmt(r.mm.lateral, 1, ' mm')),
-        el('span', { class: 'k' }, 'Trapezium height (DAST–STT)'), el('span', { class: 'v' }, fmt(r.mm.trapHeight, 1, ' mm')),
+        r.deg.pastDast != null ? [el('span', { class: 'k' }, 'Distal surface against the PAST'), el('span', { class: `v ${r.deg.pastDast > 35 ? 'warn' : ''}` }, fmt(r.deg.pastDast, 0, '°'))] : null,
+        el('span', { class: 'k' }, 'Trapezium height (DAST–PAST)'), el('span', { class: 'v' }, fmt(r.mm.trapHeight, 1, ' mm')),
         el('span', { class: 'k' }, 'Trapezium under the cup pole'), el('span', { class: `v ${r.mm.poleToStt < 2 ? 'bad' : ''}` }, fmt(r.mm.poleToStt, 1, ' mm')),
         el('span', { class: 'k' }, 'M1 length (base–head)'), el('span', { class: 'v' }, fmt(r.mm.m1Length, 1, ' mm')),
         el('span', { class: 'k' }, 'Ledoux M1/M2 ratio (pre → post)'), el('span', { class: 'v' }, r.ledoux ? `${r.ledoux.ratio.toFixed(2)} → ${r.ledoux.ratioPost.toFixed(2)}` : '—'),
         el('span', { class: 'k' }, 'M1–M2 arch: M1 shortening'), el('span', { class: 'v' }, r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—')),
       r.arch && Number.isFinite(r.arch.deficitMm) ? el('button', { class: 'btn small', onclick: () => upd(() => { s.lengthTarget = Math.max(0, Math.round(r.arch.deficitMm * 2) / 2); }) }, 'Use the arch as target') : null,
       el('div', { class: 'warnings' }, r.warnings.map((w) => el('div', { class: 'w bad' }, w)))));
-  } else if (r.missing && r.missing.length) P.append(el('div', { class: 'w note' }, `Place: ${r.missing.map((k) => (XR_LANDMARKS.find((d) => d.key === k) || {}).short || k).join(', ')}`));
+  } else if (r.missing && r.missing.length) cards.result = (el('div', { class: 'w note' }, `Place: ${r.missing.map((k) => (XR_LANDMARKS.find((d) => d.key === k) || {}).short || k).join(', ')}`));
   else if (!x.mmPerPx) P.append(el('div', { class: 'w bad' }, 'The image has no pixel size: calibrate it (two points on a known length, or the M2 estimate) to see the plan.'));
+  for (const k of ['pts', 'result', 'implant']) if (cards[k]) P.append(cards[k]);
+  if (x.mmPerPx) P.append(calib);
 }
 
 // ───────────────────────── save / load / report ─────────────────────────
 $('#btn-json').addEventListener('click', () => {
   const data = { app: 'cmc-planner', v: 1, savedAt: new Date().toISOString(), mode: st.mode };
   if (st.mode === 'ct') Object.assign(data, { plan: st.plan, functional: st.functional, fingerprint: fingerprint(), apView: st.apView, xrPts: st.xr && st.xr.fromCT ? st.xr.pts : undefined, options: { fusion: !!(st.a && st.a.fusion), removeMetal: !!(st.a && st.a.metal && st.a.metal.removed) } });
-  if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib, scaleEst: st.xr.scaleEst, manual: st.xr.manual, auto: st.xr.auto };
+  if (st.mode === 'xray') data.xr = { pts: st.xr.pts, settings: st.xr.settings, mmPerPx: st.xr.mmPerPx, calib: st.xr.calib, scaleEst: st.xr.scaleEst, manual: st.xr.manual, auto: st.xr.auto, checked: st.xr.checked };
   download(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), `cmc-plan-${new Date().toISOString().slice(0, 10)}.json`);
 });
 
@@ -1156,7 +1316,7 @@ async function loadPlanFile(f) {
       if (data.plan.fusion && st.a.fusion) worker.postMessage({ type: 'osteotomy', ost: data.plan.fusion, plan: data.plan }); // re-cut where it was saved
       if (data.apView) { st.apView = data.apView; st.pendingXrPts = data.xrPts || null; worker.postMessage({ type: 'apview', view: data.apView }); }
       renderPanel(); requestEval();
-    } else if (st.mode === 'xray' && data.xr) { Object.assign(st.xr, data.xr); img2d.points = st.xr.pts; img2d.draw(); renderPanel(); }
+    } else if (st.mode === 'xray' && data.xr) { loadXrPlan(data.xr); img2d.points = st.xr.pts; img2d.advance(); xrMarks(); renderPanel(); renderTools(); }
     else {
       // a fusion plan: the same options are needed to rebuild the pieces
       if (data.options) { $('#opt-fusion').checked = !!data.options.fusion; $('#opt-metal').checked = !!data.options.removeMetal; }
@@ -1289,7 +1449,7 @@ async function buildReport() {
     const r = xrResult(), s = st.xr.settings, sys = SYSTEMS[s.system];
     doc.para('Source: radiograph (2D templating).', { size: 10 });
     if (r.ok) {
-      doc.table([['System', sys.name], ['Cup', r.ids.cup], ['Stem', r.ids.stem], ['Neck', (sys.necks.find((n) => n.id === r.ids.neck) || {}).label || r.ids.neck], ['M1 resection', `${s.cutMm} mm`], ['Lengthening', sgn(r.mm.lengthening), r.mm.lengthening > (s.lengthTarget || 0) + 2 ? 'bad' : null], ['Target', sgn(s.lengthTarget || 0)], ['Ledoux ratio', r.ledoux ? `${r.ledoux.ratio.toFixed(2)} -> ${r.ledoux.ratioPost.toFixed(2)}` : '—'], ['Arch: M1 shortening', r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—']]);
+      doc.table([['System', sys.name], ['Cup', r.ids.cup], ['Stem', r.ids.stem], ['Neck', (sys.necks.find((n) => n.id === r.ids.neck) || {}).label || r.ids.neck], ['M1 resection', `${s.cutMm} mm`], ['Cup axis', r.cupRef === 'PAST' ? `${fmt(r.deg.cupPast, 0)}° from parallel to the PAST` : 'set to the distal surface (PAST not marked)', r.cupRef === 'PAST' && r.deg.cupPast <= 5 ? null : 'bad'], ['Stem from canal centre (isthmus)', r.mm.stemOff == null ? '—' : fmt(r.mm.stemOff, 1, ' mm')], ['Automatic points', xrUnchecked().length ? `${xrUnchecked().length} not checked` : 'checked', xrUnchecked().length ? 'bad' : null], ['Lengthening', sgn(r.mm.lengthening), r.mm.lengthening > (s.lengthTarget || 0) + 2 ? 'bad' : null], ['Target', sgn(s.lengthTarget || 0)], ['Ledoux ratio', r.ledoux ? `${r.ledoux.ratio.toFixed(2)} -> ${r.ledoux.ratioPost.toFixed(2)}` : '—'], ['Arch: M1 shortening', r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—']]);
       for (const w of r.warnings) doc.para(`• ${w}`, { size: 9.5, color: [0.6, 0.1, 0.1] });
       // crop around the landmarks only (burned-in labels usually sit in the corners)
       const ps = Object.values(st.xr.pts); const xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]);

@@ -12,6 +12,8 @@
 // M1. Articular surfaces are the voxels of one bone within `gapMm` of its partner, fitted with a plane.
 import { indexToWorld, worldToIndex } from '../core/affine.js';
 import { add, sub, mul, dot, cross, unit, len, dist, pca3, fitPlane, angle, perpTo, DEG } from './vec.js';
+import { separateBones } from './bones.js';
+import { boneStats } from './segment.js';
 
 const LONG_RATIO = 1.75;
 
@@ -144,6 +146,107 @@ export function longBone(pts, toward = null, { iter = 1, from = 0.25, to = 0.75 
   return { centre: c, axis, length: hi2 - lo2, base: add(c, mul(axis, lo2)), head: add(c, mul(axis, hi2)) }; // axis points base -> head
 }
 
+const FACET_MAX_DEG = 52;
+export const TRAP_LIMITS = { volMm3: 3700, longMm: 30, minMm3: 1000 };
+const SCAPHOID_LIMITS = { volMm3: 6000, longMm: 43, minMm3: 900 };
+const M1_FAT_MM = 25; // an M1 "piece" thicker than this (normal 18-23 mm) has its trapezium stuck to it
+const CUT_LEVELS = [[0.8, 0.12], [0.5, 0.08], [0.3, 0.05], [0.2, 0.02]];
+const MIN_BONE_MM3 = 900; // the part cut off must itself be the size of a carpal bone (trapezoid ~1.2-2 cm³), not a chip
+const CONTACT_VOX = 60; // contact with another metacarpal that marks a cut-off part as the trapezoid (the trapezium's own parts do not reach one)
+
+/**
+ * Which way is the palm? Distance from the finger metacarpal shafts to the air along +dir and -dir (a small fan of rays).
+ * Returns +1 (dir points to the palm), -1, or 0 when it cannot tell (skin outside the scan, or both sides alike).
+ */
+function palmarBySkin(seg, rays, dir) {
+  const { grid } = seg, hu = grid.hu, [nx, ny, nz] = grid.dims; if (!hu) return 0;
+  const reach = (p, d) => { // mm to the first 3 mm of air
+    let air = 0;
+    for (let t = 6; t <= 60; t += 0.75) { const q = worldToIndex(grid, ...add(p, mul(d, t))).map(Math.round); if (q[0] < 0 || q[1] < 0 || q[2] < 0 || q[0] >= nx || q[1] >= ny || q[2] >= nz) return NaN; if (hu[q[0] + nx * (q[1] + ny * q[2])] < -300) { air += 0.75; if (air >= 3) return t - 3; } else air = 0; }
+    return NaN;
+  };
+  const up = [], dn = [];
+  for (const r of rays) if (r) { const ax = unit(sub(r.head, r.base)), side = unit(cross(ax, dir)); for (const f of [0.35, 0.5, 0.65, 0.8]) for (const s of [-0.35, 0, 0.35]) { const p = add(r.base, mul(sub(r.head, r.base), f)), d = unit(add(dir, mul(side, s))), a = reach(p, d), b = reach(p, unit(add(mul(dir, -1), mul(side, s)))); if (a > 0) up.push(a); if (b > 0) dn.push(b); } }
+  if (up.length < 4 || dn.length < 4) return 0;
+  const med = (a) => a.sort((x, y) => x - y)[a.length >> 1], q = med(up) / med(dn);
+  return q > 1.4 ? 1 : q < 1 / 1.4 ? -1 : 0;
+}
+
+/** Write a cut into the segmentation: `main` keeps the piece's label, the other parts get new ones. Returns main's bone. */
+function applyCut(seg, piece, r, st, main, byLabel, flags) {
+  const { labels } = seg, N = labels.length;
+  let next = seg.bones.reduce((m, b) => Math.max(m, b.label), 0);
+  const to = new Int32Array(r.count + 1); for (const x of st) to[x.label] = x === main ? piece.label : ++next;
+  for (let i = 0; i < N; i++) if (r.labels[i]) labels[i] = to[r.labels[i]];
+  // the cut refines the segmentation itself, so a later re-identification (another bone clicked) starts from it
+  if (seg.labelsOrig) { seg.labelsOrig = seg.labelsOrig.slice(); for (let i = 0; i < N; i++) if (r.labels[i]) seg.labelsOrig[i] = to[r.labels[i]]; }
+  const rest = st.filter((x) => x !== main).map((x) => ({ ...x, label: to[x.label], fromCut: true, long: false, compact: x.volumeMm3 >= 500 && x.extents[0] < 40 }));
+  const cut = { ...main, label: piece.label, ...flags }; // a new object: the uncut one is kept for re-identification
+  const swap = (list) => [...list.filter((b) => b.label !== piece.label), cut, ...rest];
+  seg.bones = swap(seg.bones); if (seg.bonesOrig) seg.bonesOrig = swap(seg.bonesOrig);
+  for (const x of [cut, ...rest]) byLabel.set(x.label, x);
+  delete seg._boxes; invalidateBoxes(labels);
+  return cut;
+}
+
+/** An M1 piece with the trapezium stuck to its base: cut there. Returns the M1 alone, or null when no sound cut exists. */
+function freeM1(seg, m1, base0, byLabel, log) {
+  const { labels, grid } = seg, N = labels.length, mask = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (labels[i] === m1.label) mask[i] = 1;
+  for (const [persistMm, nearShare] of CUT_LEVELS) {
+    const r = separateBones(mask, seg.near, grid.dims, grid.voxel, { persistMm, nearShare, minBoneMm3: 300 });
+    if (r.count < 2) continue;
+    const st = boneStats(r.labels, r.count, grid, seg.S, 0), main = st.reduce((b, x) => (!b || x.volumeMm3 > b.volumeMm3 ? x : b), null);
+    if (log) log(`M1 cut ${persistMm}: ${st.map((x) => `${Math.round(x.volumeMm3)}/${x.extents.map(Math.round).join('x')}`).join(' ')}`);
+    // the shaft must stay whole, and what comes off must be a carpal-sized bone at the base
+    const off = st.filter((x) => x !== main), big = off.reduce((b, x) => (!b || x.volumeMm3 > b.volumeMm3 ? x : b), null);
+    if (main.extents[0] < 36 || main.extents[0] < LONG_RATIO * main.extents[1] || main.extents[1] >= m1.extents[1] || big.volumeMm3 < MIN_BONE_MM3 || big.volumeMm3 > SCAPHOID_LIMITS.volMm3 || dist(big.centroid, base0) > 22) continue;
+    return applyCut(seg, m1, r, st, main, byLabel, { long: true, compact: false });
+  }
+  return null;
+}
+
+/**
+ * Cut a piece that is too big for a trapezium (or scaphoid: `lim`) at its remaining joints, with ever stricter
+ * separation, until the part on the bone `m1` (M1 base; for the scaphoid, the trapezium) has the right size.
+ * Updates labels, bones and byLabel; returns the new bone, or null.
+ */
+function splitOffTrapezium(seg, trap, m1, byLabel, lim = TRAP_LIMITS, log = null) {
+  const { labels, grid } = seg, N = labels.length, mask = new Uint8Array(N), vox = grid.voxel ** 3, [nx, ny] = grid.dims, plane = nx * ny;
+  for (let i = 0; i < N; i++) if (labels[i] === trap.label) mask[i] = 1;
+  for (const [persistMm, nearShare] of CUT_LEVELS) {
+    const r = separateBones(mask, seg.near, grid.dims, grid.voxel, { persistMm, nearShare, minBoneMm3: 300 });
+    if (r.count < 2) continue;
+    const st = boneStats(r.labels, r.count, grid, seg.S, 0), touch = new Float64Array(r.count + 1);
+    // the part facing the M1 base (within ~2 mm of it)
+    const g = Math.max(2, Math.round(2 / grid.voxel));
+    for (let i = 0; i < N; i++) if (labels[i] === m1) for (const d of [1, nx, plane]) for (let k = 1; k <= g; k++) for (const q of [i + d * k, i - d * k]) if (q >= 0 && q < N && r.labels[q]) touch[r.labels[q]]++;
+    let main = st.reduce((b, x) => (!b || touch[x.label] > touch[b.label] ? x : b), null);
+    const nearLong = new Float64Array(r.count + 1);
+    for (let i = 0; i < N; i++) { const l = labels[i]; if (l && l !== m1 && l !== trap.label && byLabel.get(l) && byLabel.get(l).long) for (const d of [1, nx, plane]) for (let k = 1; k <= g; k++) for (const q of [i + d * k, i - d * k]) if (q >= 0 && q < N && r.labels[q]) nearLong[r.labels[q]]++; }
+    if (r.count > 2 && main) {
+      // cut into more than two: give the trapezium back its own fragments, i.e. those that reach no other metacarpal (the
+      // trapezoid does), largest shared surface first, while it stays the size of a trapezium
+      const shared = new Float64Array(r.count + 1);
+      for (let i = 0; i < N - plane; i++) { const a = r.labels[i]; if (a) for (const d of [1, nx, plane]) { const b = r.labels[i + d]; if (b && b !== a) { if (a === main.label) shared[b]++; else if (b === main.label) shared[a]++; } } }
+      let vol = main.volumeMm3; const own = [];
+      for (const x of st.filter((q) => q !== main && shared[q.label] > 20 && nearLong[q.label] < CONTACT_VOX).sort((p, q) => shared[q.label] - shared[p.label])) if (vol + x.volumeMm3 <= lim.volMm3) { own.push(x.label); vol += x.volumeMm3; }
+      if (own.length) {
+        for (let i = 0; i < N; i++) if (own.includes(r.labels[i])) r.labels[i] = main.label;
+        const joined = boneStats(r.labels, r.count, grid, seg.S, 0); st.length = 0; st.push(...joined); main = st.find((x) => x.label === main.label);
+      }
+    }
+    if (log) log(`cut ${trap.label} ${persistMm}: ${st.map((x) => `${x === main ? '*' : ''}${Math.round(x.volumeMm3)}/${x.extents.map(Math.round).join('x')}/t${touch[x.label]}/l${nearLong[x.label]}`).join(' ')}`);
+    if (!main || !(touch[main.label] > 0) || main.volumeMm3 < lim.minMm3 || main.volumeMm3 > lim.volMm3 * 1.1 || main.extents[0] > lim.longMm + 1) continue;
+    // what came off must be a bone of its own: a trapezoid (it meets another metacarpal), a metacarpal or a large carpal;
+    // a chip, or a part that only the trapezium reaches, means the piece was one big trapezium
+    const isBone = (x) => (x.volumeMm3 >= MIN_BONE_MM3 && nearLong[x.label] >= CONTACT_VOX) || x.extents[0] >= 34 || x.volumeMm3 >= 1.4 * MIN_BONE_MM3;
+    if (!st.some((x) => x !== main && isBone(x))) continue;
+    return applyCut(seg, trap, r, st, main, byLabel, { long: false, compact: true });
+  }
+  return null;
+}
+
 /**
  * Identify the thumb-CMC bones.
  * @returns {object} { ok, warnings[], ids: {m1, trapezium, m2, trapezoid, scaphoid, m3}, bones:{...}, frame:{distal,palmar,radial}, side }
@@ -151,9 +254,15 @@ export function longBone(pts, toward = null, { iter = 1, from = 0.25, to = 0.75 
 export function identifyBones(seg, opts = {}) {
   const { labels, grid, bones } = seg;
   const warnings = [];
+  // opts.near = { p, dir }: where the user clicked the thumb base on the preview of a large scan (a world point) and the
+  // viewing direction of that preview, along which the depth of the click is uncertain. seg.near0: the same, kept with
+  // the segmentation.
+  const hint = opts.near || seg.near0 || null;
+  const offHint = (q) => { const d = sub(q, hint.p), a = hint.dir ? dot(d, hint.dir) : 0; return Math.hypot(len(hint.dir ? perpTo(d, hint.dir) : d), 0.25 * a); };
   // opts.contactsBase = { list, changed: Set, box }: contacts of the unchanged labels (from before a re-split) plus a
   // scan of the box where the changed labels are
   const gapV = Math.max(2, Math.round(1.2 / grid.voxel));
+  const hintToAxis = (ends) => { let b = Infinity; for (let k = 0; k <= 20; k++) b = Math.min(b, offHint(add(ends[0], mul(sub(ends[1], ends[0]), k / 20)))); return b; };
   const contacts = opts.contactsBase
     ? [...opts.contactsBase.list.filter((c) => !opts.contactsBase.changed.has(c.a) && !opts.contactsBase.changed.has(c.b)), ...boneContacts(labels, grid.dims, gapV, { box: opts.contactsBase.box, only: opts.contactsBase.changed })]
     : boneContacts(labels, grid.dims, gapV);
@@ -171,7 +280,8 @@ export function identifyBones(seg, opts = {}) {
   for (const b of bones) {
     if (!b.long) continue;
     const L = b.extents[0];
-    if (L < 28 || L > 85 || b.extents[1] > (opts.fusion ? 32 : 24)) continue; // a fused M1 + trapezium block is wider
+    if (L < 28 || L > 85 || b.extents[1] > (opts.fusion ? 32 : hint ? 33 : 24)) continue; // a fused M1 + trapezium block is wider
+    const slim = opts.fusion || b.extents[1] <= 24; // (only the thumb pointed at may be wider: a piece of the radius is, too)
     const ends = [add(b.centroid, mul(b.axes[0], L / 2)), add(b.centroid, mul(b.axes[0], -L / 2))];
     const ps = partners(b.label).filter((p) => p.n >= 15);
     let carpalEnd = -1, carpalN = 0;
@@ -182,7 +292,16 @@ export function identifyBones(seg, opts = {}) {
       const e = dist(p.at, ends[0]) < dist(p.at, ends[1]) ? 0 : 1;
       if (o.compact && !(o.volumeMm3 < 1500 && atEdge(o.label))) { compactEnds[e] += p.n; if (p.n > carpalN) { carpalN = p.n; carpalEnd = e; } } else if (o.long) longEnds[e] += p.n;
     }
-    if (carpalEnd < 0) continue;
+    if (hint) {
+      // the user pointed at the thumb base: a long bone with an end there is a candidate whatever it touches (its carpal
+      // neighbours may be fused to each other or cut), and that end is its base
+      // (measured to the bone's axis, so a click on the shaft is as good as one on the base)
+      const h = [offHint(ends[0]), offHint(ends[1])], m = hintToAxis(ends);
+      let e = h[0] < h[1] ? 0 : 1;
+      if (Math.abs(h[0] - h[1]) <= 6 && carpalEnd >= 0) e = carpalEnd; // clicked mid-shaft: the base is the end on the carpus
+      if (m < 9 && h[e] < 34) { cands.push({ b, base0: ends[e], head0: ends[1 - e], carpalN, distalLong: longEnds[1 - e], hintMm: m }); continue; }
+    }
+    if (carpalEnd < 0 || !slim) continue;
     // a metacarpal head meets a phalanx (or nothing, if the scan stops); carpal bones have carpals all round
     if (compactEnds[1 - carpalEnd] > 0.35 * compactEnds[carpalEnd]) continue;
     cands.push({ b, base0: ends[carpalEnd], head0: ends[1 - carpalEnd], carpalN, distalLong: longEnds[1 - carpalEnd] });
@@ -213,10 +332,30 @@ export function identifyBones(seg, opts = {}) {
         const baseGap = Math.min(...others.map((o) => dist(c.base0, o.base0)));
         const stout = c.b.extents[1] / c.b.extents[0];
         // a metacarpal base sits in the carpal row next to the other bases; a phalanx resting on a sesamoid does not
-        const score = ang / 25 + (1 - c.b.extents[0] / maxL) * 2 + stout * 2 - Math.max(0, baseGap - 22) / 4;
+        let score = ang / 25 + (1 - c.b.extents[0] / maxL) * 2 + stout * 2 - Math.max(0, baseGap - 22) / 4;
+        if (hint) score -= hintToAxis([c.base0, c.head0]) / 2.5; // the click outweighs shape: a finger ray 10 mm further away loses 4 points
         c.m1score = score;
         if (score > best) { best = score; m1 = c; }
       }
+    }
+  }
+  /** After a cut, the freed remainder may be a metacarpal (M2): offer it as one, base = the end nearest the trapezium. */
+  const recand = (tr) => {
+    for (const b of seg.bones) {
+      if (!b.fromCut || cands.some((c) => c.b.label === b.label) || b.extents[0] < 34 || b.extents[0] < LONG_RATIO * b.extents[1]) continue;
+      b.long = true; b.compact = false; const L = b.extents[0], ends = [add(b.centroid, mul(b.axes[0], L / 2)), add(b.centroid, mul(b.axes[0], -L / 2))], e = dist(ends[0], tr.centroid) < dist(ends[1], tr.centroid) ? 0 : 1;
+      cands.push({ b, base0: ends[e], head0: ends[1 - e], carpalN: 0, distalLong: 0, dir: unit(sub(ends[1 - e], ends[e])) });
+    }
+  };
+  const log = opts.debugScaphoid ? (t) => console.log(t) : null;
+  const rescan = () => { contacts.length = 0; contacts.push(...boneContacts(labels, grid.dims, gapV)); };
+  const mayCut = opts.splitTrapezium !== false && !opts.trapLabel && !opts.fusion && !!seg.near;
+  if (mayCut && m1.b.extents[1] > M1_FAT_MM) {
+    const cut = freeM1(seg, m1.b, m1.base0, byLabel, log);
+    if (cut) {
+      const L = cut.extents[0], ends = [add(cut.centroid, mul(cut.axes[0], L / 2)), add(cut.centroid, mul(cut.axes[0], -L / 2))], e = dist(ends[0], m1.base0) < dist(ends[1], m1.base0) ? 0 : 1;
+      Object.assign(m1, { b: cut, base0: ends[e], head0: ends[1 - e], dir: unit(sub(ends[1 - e], ends[e])) });
+      rescan();
     }
   }
   const m1Pts = labelPoints(labels, grid, m1.b.label);
@@ -224,7 +363,13 @@ export function identifyBones(seg, opts = {}) {
   // trapezium: compact bone with the largest contact near the M1 base
   const tps = partners(m1.b.label).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && !p.o.long && dist(p.at, M1.base) < 0.45 * M1.length + 6);
   tps.sort((a, b) => b.n - a.n);
-  const trap = opts.trapLabel ? byLabel.get(opts.trapLabel) || null : tps[0] ? tps[0].o : null;
+  let trap = opts.trapLabel ? byLabel.get(opts.trapLabel) || null : tps[0] ? tps[0].o : null;
+  if (!trap && mayCut) {
+    // the trapezium may be stuck to the second metacarpal or the carpus (one long piece): cut it free there
+    const big = partners(m1.b.label).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && p.o.long && p.n >= 20 && dist(p.at, M1.base) < 0.35 * M1.length + 4).sort((a, b) => b.n - a.n)[0];
+    if (log) log(`no trapezium; partners ${partners(m1.b.label).map((p) => `${p.other}:n${p.n}:d${dist(p.at, M1.base).toFixed(0)}`).join(' ')}`);
+    if (big) { trap = splitOffTrapezium(seg, big.o, m1.b.label, byLabel, TRAP_LIMITS, log); if (trap) { rescan(); const k = cands.findIndex((c) => c.b.label === trap.label); if (k >= 0) cands.splice(k, 1); recand(trap); } }
+  }
   if (!trap) return { ok: false, warnings: [...warnings, 'No trapezium found at the base of the thumb metacarpal.'], contacts, ids: { m1: m1.b.label } };
   // over-split trapezium: another compact piece also seated on the M1 base, in broad contact with the first
   const merged = [];
@@ -247,57 +392,95 @@ export function identifyBones(seg, opts = {}) {
       contacts.push(...boneContacts(labels, grid.dims, Math.max(2, Math.round(1.2 / grid.voxel))));
     }
   }
+  // a metacarpal on the trapezium that was passed over above (its head split off, or its carpal neighbours stuck together):
+  // without it a finger further away would be taken as M2, and "proximal" would be judged along the wrong ray
+  for (const p of partners(trap.label)) {
+    const b = byLabel.get(p.other);
+    if (!b || !b.long || p.n < 100 || b.label === m1.b.label || cands.some((c) => c.b.label === b.label) || b.extents[0] < 38 || b.extents[0] > 85 || b.extents[1] > 27) continue;
+    const L = b.extents[0], ends = [add(b.centroid, mul(b.axes[0], L / 2)), add(b.centroid, mul(b.axes[0], -L / 2))], e = dist(ends[0], p.at) < dist(ends[1], p.at) ? 0 : 1;
+    if (dist(ends[e], p.at) < 0.4 * L) cands.push({ b, base0: ends[e], head0: ends[1 - e], carpalN: 0, distalLong: 0, dir: unit(sub(ends[1 - e], ends[e])) });
+  }
+  // a "trapezium" too big to be one (adult: up to ~3.7 cm³, ~30 mm) still holds a neighbour, mostly the trapezoid: cut it.
+  // When the trapezoid is already there by itself, a big trapezium is more likely just big (osteophytes)
+  const isMc = (l) => l !== m1.b.label && cands.some((c) => c.b.label === l);
+  const hasTz = partners(trap.label).some((p) => { const o = byLabel.get(p.other); return o && p.n >= 100 && o.compact && o.volumeMm3 >= MIN_BONE_MM3 && o.volumeMm3 <= 3500 && partners(o.label).some((q) => q.n >= 100 && isMc(q.other)); });
+  const tooBig = hasTz ? trap.volumeMm3 > 1.3 * TRAP_LIMITS.volMm3 || trap.extents[0] > TRAP_LIMITS.longMm + 4 : trap.volumeMm3 > TRAP_LIMITS.volMm3 || trap.extents[0] > TRAP_LIMITS.longMm;
+  if (mayCut && !(opts.extraTrapezium && opts.extraTrapezium.length) && !merged.length && tooBig) {
+    const cut = splitOffTrapezium(seg, trap, m1.b.label, byLabel, TRAP_LIMITS, log);
+    if (cut) { trap = cut; rescan(); recand(trap); }
+  }
   if (opts.extraTrapezium && opts.extraTrapezium.length) { for (const l of opts.extraTrapezium) for (let v = 0; v < labels.length; v++) if (labels[v] === l) labels[v] = trap.label; delete seg._boxes; invalidateBoxes(labels); }
   const trapPts = labelPoints(labels, grid, trap.label);
   const trapC = pca3(trapPts).c;
-  // M2: other metacarpal with base nearest the trapezium
+  // the finger metacarpals lie within ~100° of the M1 seen from the trapezium, however far the thumb is held out; a slender
+  // scaphoid or a piece of the radius lies on the other side
+  const distalOf = (c) => { const d = sub(c.b.centroid, trapC); return dot(d, M1.axis) > -0.3 * len(d) && dot(c.dir, M1.axis) > -0.3; };
   // M2: the metacarpal articulating with the trapezium (its base facet), else the base nearest the trapezium
   let m2 = null, m2d = Infinity;
   {
     const tp = partners(trap.label);
     let bestN = 0;
-    for (const c of cands) if (c !== m1) {
+    for (const c of cands) if (c !== m1 && distalOf(c)) {
       const k = tp.find((p) => p.other === c.b.label);
       if (k && k.n > bestN && dist(k.at, c.base0) < 0.35 * c.b.extents[0]) { bestN = k.n; m2 = c; m2d = dist(c.base0, trapC); }
     }
-    if (!m2) for (const c of cands) if (c !== m1) { const d = dist(c.base0, trapC); if (d < m2d) { m2d = d; m2 = c; } }
+    if (!m2) for (const c of cands) if (c !== m1 && distalOf(c)) { const d = dist(c.base0, trapC); if (d < m2d) { m2d = d; m2 = c; } }
   }
   let M2 = null;
   if (m2 && m2d < 30) M2 = longBone(labelPoints(labels, grid, m2.b.label, 1), m2.base0);
-  else { m2 = null; warnings.push('Second metacarpal not identified: arch and M1/M2 measurements unavailable.'); }
+  else { m2 = null; warnings.push('Second metacarpal not identified: arch and M1/M2 measurements are unavailable, and the radial/palmar directions and the side (left or right) are uncertain.'); }
   // M3: metacarpal with base nearest M2's base
   let m3 = null;
-  if (m2) { let d3 = Infinity; for (const c of cands) if (c !== m1 && c !== m2) { const d = dist(c.base0, m2.base0); if (d < d3 && d < 25) { d3 = d; m3 = c; } } }
+  // (neighbouring metacarpals meet at their bases only; a piece split off the M2 lies against it along the shaft. Taking
+  // such a piece for M3 turned the palm by 40° and swapped left and right)
+  const pieceOfM2 = (c) => {
+    const f = facingSurface(labels, grid, m2.b.label, c.b.label, 1.2); if (f.length < 30) return false;
+    const h = f.map((q) => dot(q, m2.dir)).sort((a, b) => a - b); return h[Math.floor(0.95 * (h.length - 1))] - h[Math.floor(0.05 * (h.length - 1))] > PIECE_CONTACT_MM;
+  };
+  if (m2) { let d3 = Infinity; for (const c of cands) if (c !== m1 && c !== m2 && distalOf(c) && angle(c.dir, m2.dir) < 50 && !pieceOfM2(c)) { const d = dist(c.base0, m2.base0); if (d < d3 && d < 25) { d3 = d; m3 = c; } } }
   // trapezoid & scaphoid
-  const trapPartners = partners(trap.label).filter((p) => !merged.some((q) => q.label === p.other)).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && p.other !== m1.b.label);
+  const findPartners = () => partners(trap.label).filter((p) => !merged.some((q) => q.label === p.other)).map((p) => ({ ...p, o: byLabel.get(p.other) })).filter((p) => p.o && p.other !== m1.b.label);
   let trapezoid = null, scaphoid = null;
-  if (m2) {
-    const m2p = new Set(partners(m2.b.label).map((p) => p.other));
-    const tz = trapPartners.filter((p) => p.o.compact && m2p.has(p.other)).sort((a, b) => b.n - a.n)[0];
-    if (tz) trapezoid = tz.o;
-  }
-  {
-    // the scaphoid: a carpal-sized neighbour on the proximal side of the trapezium (along M1) that touches no
-    // metacarpal (the trapezoid meets M2, the capitate M3), the most proximal one. Contact size misleads: the trapezoid
-    // or capitate contact is often larger; and the scaphoid is elongated, so "compact" is not required.
-    const mcs = new Set(cands.map((c) => c.b.label));
+  for (let round = 0; round < 2; round++) {
+    const trapPartners = findPartners();
+    if (log) log(`trapezium ${trap.label} (${Math.round(trap.volumeMm3)}) partners ${trapPartners.map((p) => `${p.other}:n${p.n}:v${Math.round(p.o.volumeMm3)}:ax${dot(sub(p.at, trapC), M1.axis).toFixed(0)}`).join(' ')}`);
+    // the scaphoid: a carpal-sized neighbour on the proximal side of the trapezium. Proximal is judged along the hand (M2),
+    // not along the thumb, which can stand 60° away from it. It is told from the trapezoid (which meets M2) and the
+    // capitate (M3) by lying more proximal and, usually, by meeting the radius. Contact size misleads: the trapezoid or
+    // capitate contact is often larger; and the scaphoid is elongated, so "compact" is not required.
+    const up = M2 ? M2.axis : M1.axis;
+    const mcs = new Set(cands.filter((c) => c === m1 || distalOf(c)).map((c) => c.b.label));
     const touchesMc = (l) => partners(l).some((q) => q.n >= 60 && mcs.has(q.other) && q.other !== m1.b.label);
     // the radius (usually cut by the scan edge): the largest wide bone that is not a metacarpal. Of the trapezium's
     // neighbours only the scaphoid meets it.
-    const radius = bones.filter((o) => !mcs.has(o.label) && o.volumeMm3 >= 6000 && o.extents[1] >= 22).sort((a, b) => b.volumeMm3 - a.volumeMm3)[0];
+    const onTrap = new Set(trapPartners.filter((p) => p.n >= 30).map((p) => p.other));
+    const radius = seg.bones.filter((o) => !mcs.has(o.label) && !onTrap.has(o.label) && o.label !== trap.label && o.volumeMm3 >= 6000 && o.extents[1] >= 22).sort((a, b) => b.volumeMm3 - a.volumeMm3)[0];
     const touchesRadius = (l) => !!radius && partners(l).some((q) => q.other === radius.label && q.n >= 100);
-    const carpalSized = (o) => o.volumeMm3 >= 700 && o.volumeMm3 <= 4500 && o.extents[0] <= 38;
-    const prox = trapPartners.filter((p) => p.n >= 30 && carpalSized(p.o) && (!trapezoid || p.other !== trapezoid.label) && (!m2 || p.other !== m2.b.label) && (!m3 || p.other !== m3.b.label))
-      .map((p) => ({ ...p, ax: dot(sub(p.at, trapC), M1.axis), mc: touchesMc(p.other), rad: touchesRadius(p.other) }))
-      .filter((p) => p.ax < 0)
-      .sort((a, b) => (b.rad - a.rad) || (a.mc - b.mc) || (a.ax - b.ax));
-    if (opts.debugScaphoid) console.log('scaphoid candidates', prox.map((p) => `${p.other}:n${p.n}:ax${p.ax.toFixed(1)}:mc${p.mc ? 1 : 0}:rad${p.rad ? 1 : 0}`).join(' '));
-    if (prox[0] && (prox[0].rad || !prox[0].mc)) scaphoid = prox[0].o;
-    // trapezoid not found through M2: the compact neighbour with the largest contact that is not the scaphoid
-    if (!trapezoid) {
-      const tz = trapPartners.filter((p) => p.o.compact && p.n >= 30 && (!scaphoid || p.other !== scaphoid.label) && carpalSized(p.o) && (!m2 || p.other !== m2.b.label)).sort((a, b) => b.n - a.n)[0];
-      if (tz) trapezoid = tz.o;
+    const carpalSized = (o) => o.volumeMm3 >= 700 && o.volumeMm3 <= SCAPHOID_LIMITS.volMm3 && o.extents[0] <= SCAPHOID_LIMITS.longMm;
+    const prox = trapPartners.filter((p) => p.n >= 30 && carpalSized(p.o) && (!m2 || p.other !== m2.b.label) && (!m3 || p.other !== m3.b.label))
+      .map((p) => ({ ...p, ax: dot(sub(p.at, trapC), M1.axis), hand: dot(sub(p.o.centroid, trapC), up), mc: touchesMc(p.other), rad: touchesRadius(p.other) }))
+      .filter((p) => (p.ax < 0 || p.hand < -6) && p.hand < 2)
+      .sort((a, b) => (b.rad - a.rad) || (a.mc - b.mc) || (a.hand - b.hand));
+    if (opts.debugScaphoid) console.log('scaphoid candidates', prox.map((p) => `${p.other}:n${p.n}:ax${p.ax.toFixed(1)}:hand${p.hand.toFixed(1)}:mc${p.mc ? 1 : 0}:rad${p.rad ? 1 : 0}`).join(' '));
+    // one that meets a metacarpal and not the radius is the scaphoid only if it lies well proximal of the trapezium
+    const fine = prox.filter((p) => p.rad || !p.mc || p.hand < -9);
+    // the scaphoid facet of the trapezium faces away from the M1 facet: the planes differ by 2-32° (38 wrists), ~37° in
+    // advanced arthritis. A candidate whose facet lies further off is another bone (trapezoid, capitate). Not after a fusion
+    // takedown: the distal face is a saw cut then, and stands 50-65° off the scaphoid facet.
+    const facet = (other) => { const pts = facingSurface(labels, grid, trap.label, other, 2.2); return pts.length < 12 ? null : fitPlane(pts).n; };
+    const dn = fine.length && !opts.fusion ? facet(m1.b.label) : null;
+    for (const p of fine.slice(0, 4)) { const n = dn && facet(p.other), a = n ? angle(n, dn) : 0; if (opts.debugScaphoid) console.log('facet', p.other, a.toFixed(0)); if (Math.min(a, 180 - a) <= FACET_MAX_DEG) { scaphoid = p.o; break; } }
+    if (!scaphoid && !round && mayCut) {
+      // several carpals stuck together proximal to the trapezium: cut the part next to it free, then look again
+      const mass = trapPartners.filter((p) => p.n >= 30 && !mcs.has(p.other) && p.o !== radius && !carpalSized(p.o) && p.o.volumeMm3 > SCAPHOID_LIMITS.volMm3 && p.o.volumeMm3 < 30000 && dot(sub(p.at, trapC), M1.axis) < 2).sort((a, b) => b.n - a.n)[0];
+      if (mass && splitOffTrapezium(seg, mass.o, trap.label, byLabel, SCAPHOID_LIMITS, log)) { rescan(); continue; }
     }
+    const rest = trapPartners.filter((p) => p.o.compact && (!scaphoid || p.other !== scaphoid.label) && (!m2 || p.other !== m2.b.label)).sort((a, b) => b.n - a.n);
+    const m2p = new Set(m2 ? partners(m2.b.label).map((p) => p.other) : []);
+    // the trapezoid meets M2; without M2, the compact neighbour with the largest contact that is not the scaphoid
+    const tz = rest.find((p) => m2p.has(p.other)) || rest.find((p) => p.n >= 30 && carpalSized(p.o));
+    if (tz) trapezoid = tz.o;
+    break;
   }
   // frame
   const distal = M2 ? M2.axis : M1.axis;
@@ -312,7 +495,10 @@ export function identifyBones(seg, opts = {}) {
     }
     palmar = unit(cross(distal, lat));
     const m1side = dot(sub(M1.centre, M2.centre), palmar);
-    if (m1side < 0) palmar = mul(palmar, -1); // the thumb lies palmar to the plane of the index and middle rays
+    // The thumb lies palmar to the plane of the finger rays - unless it is held in that plane, or the plane is off. The
+    // skin tells better: the metacarpals lie right under the back of the hand, with the whole palm on the other side.
+    const skin = palmarBySkin(seg, [M2, m3 && { base: m3.base0, head: m3.head0 }], palmar);
+    if (skin ? skin < 0 : m1side < 0) palmar = mul(palmar, -1);
     radial = unit(perpTo(sub(M1.centre, M2.centre), distal));
     radial = unit(perpTo(radial, palmar));
     if (dot(radial, sub(M1.centre, M2.centre)) < 0) radial = mul(radial, -1);
@@ -322,7 +508,7 @@ export function identifyBones(seg, opts = {}) {
   }
   // handedness: right hand has (distal x radial) . palmar < 0 in a right-handed world frame?
   // distal x radial points dorsal for a right hand and palmar for a left hand (palm facing the viewer).
-  const side = dot(cross(distal, radial), palmar) > 0 ? 'L' : 'R';
+  const side = !M2 ? null : dot(cross(distal, radial), palmar) > 0 ? 'L' : 'R'; // without the hand's own axes it would be a guess
   const out = {
     ok: true, warnings, contacts, side,
     ids: { m1: m1.b.label, trapezium: trap.label, m2: m2 ? m2.b.label : null, m3: m3 ? m3.b.label : null, trapezoid: trapezoid ? trapezoid.label : null, scaphoid: scaphoid ? scaphoid.label : null },
@@ -336,7 +522,8 @@ export function identifyBones(seg, opts = {}) {
   const odd = M1.length > HAND_LIMITS.m1MaxMm || (ratio != null && ratio > HAND_LIMITS.m1m2MaxRatio);
   if (odd) {
     const msg = `The bone taken as the thumb metacarpal is ${M1.length.toFixed(0)} mm long${ratio != null ? ` (${ratio.toFixed(2)} of the second metacarpal)` : ''}: unlike a thumb (40-55 mm, 0.65-0.80 of M2). Is this a hand CT? Click the thumb metacarpal to choose it yourself.`;
-    if (!opts.m1Label) return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
+    const pointed = hint && m1.hintMm != null && (M1.length <= HAND_LIMITS.m1MaxMm || (m1.hintMm < 6 && M1.length <= 78));
+    if (!opts.m1Label && !pointed) return { ok: false, warnings: [...warnings, msg], contacts, ids: out.ids };
     out.warnings.push(msg);
   }
   // A trapezium meets the scaphoid or the trapezoid. When neither is found next to it, the "thumb" found is most
@@ -421,8 +608,11 @@ export function pastFromShape(seg, id, dast, { coneDeg = 30, refine = 1.5, recen
 
 export const HAND_LIMITS = { m1MaxMm: 62, m1m2MaxRatio: 0.92, m1MinMm: 33 };
 
-/** Articular surfaces and derived trapezium measures. */
-export function articularAnatomy(seg, id) {
+const PIECE_CONTACT_MM = 18; // two metacarpals touch over ~10 mm at their bases; longer contact along the shaft = one bone split in two
+export const SURFACE_LIMITS = { angleDeg: 38, heightMm: 7, tallMm: 15.5 };
+
+/** Articular surfaces and derived trapezium measures. fusion: the distal face is a saw cut, so the two are not compared. */
+export function articularAnatomy(seg, id, { fusion = false } = {}) {
   const { labels, grid } = seg;
   const r = { warnings: [] };
   const plane = (pts, towardPt) => {
@@ -450,6 +640,15 @@ export function articularAnatomy(seg, id) {
     }
   }
   if (!r.past) r.warnings.push('Scaphotrapezial (proximal) articular surface not found; cup orientation falls back to the trapezium facet normal.');
+  // do the two surfaces make sense together? On 38 public wrists they differ by 2-32° and lie 8-14 mm apart. Outside that
+  // the trapezium is probably cut wrongly (stuck to, or missing a part shared with, a neighbour): say so, do not just plan
+  if (r.dast && r.past && !fusion) {
+    const t = angle(r.dast.n, r.past.n); r.pastDastDeg = Math.min(t, 180 - t);
+    r.trapHeightMm = Math.abs(dot(sub(r.dast.c, r.past.c), r.past.n));
+    if (r.pastDastDeg > SURFACE_LIMITS.angleDeg) r.warnings.push(`The distal and proximal surfaces of the trapezium differ by ${r.pastDastDeg.toFixed(0)}° (usually 2-32°): the trapezium may be outlined wrongly. Check it, and the cup direction, on the sections before using this plan.`);
+    if (r.trapHeightMm > SURFACE_LIMITS.tallMm) r.warnings.push(`The trapezium measures ${r.trapHeightMm.toFixed(0)} mm between its joint surfaces (usually 8-14 mm): the proximal surface may have been taken from the wrong bone. Check the cup direction on the sections before using this plan.`);
+    if (r.trapHeightMm < SURFACE_LIMITS.heightMm) r.warnings.push(`The trapezium measures only ${r.trapHeightMm.toFixed(0)} mm between its joint surfaces: part of it may be missing from the outline, or it is badly worn. Check it on the sections before using this plan.`);
+  }
   r.trast = tz ? plane(facingSurface(labels, grid, tr, tz, 2.2), null) : null;
   r.m2facet = m2 ? plane(facingSurface(labels, grid, tr, m2, 2.2), null) : null;
   // trapezium dimensions along the frame
@@ -457,8 +656,13 @@ export function articularAnatomy(seg, id) {
   id.trapezium.pts = tp;
   const span = (dir) => { let lo = Infinity, hi = -Infinity; for (const p of tp) { const d = dot(p, dir); if (d < lo) lo = d; if (d > hi) hi = d; } return hi - lo; };
   r.trapeziumSize = { distal: span(id.frame.distal), radial: span(id.frame.radial), palmar: span(id.frame.palmar) };
-  // TRAST angle (Van Royen 2024): angle between the trapezoid facet and the proximal articular surface
-  if (r.trast && r.past) { const t = angle(r.trast.n, r.past.n); r.trastAngle = Math.min(t, 180 - t); } // facet normals have no fixed sign: acute angle between the planes
+  // TRAST angle (Van Royen 2024): how far the trapezoid facet leans in under a cup that stands on the PAST, i.e. its slope
+  // from the PAST normal; positive when the trapezium tapers towards the scaphoid (the paper: mean 33°, risk from 35°)
+  if (r.trast && r.past) {
+    const tzb = seg.bones.find((b) => b.label === tz), out = dot(r.trast.n, sub(tzb.centroid, r.trast.c)) < 0 ? -1 : 1; // outwards = towards the trapezoid
+    const ref = r.dast ? r.dast.c : id.trapezium.centroid, prox = dot(r.past.n, sub(r.past.c, ref)) < 0 ? -1 : 1; // towards the scaphoid
+    r.trastAngle = 90 - angle(r.trast.n.map((v) => v * out), r.past.n.map((v) => v * prox));
+  }
   if (r.m2facet) r.m2facetMm = 2 * r.m2facet.radius;
   // joint space and subluxation at the CMC: gap between facing surfaces; M1 base centre offset in the facet plane
   if (r.dast && r.m1base) {
