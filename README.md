@@ -17,8 +17,12 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - M1 more than 0.92 of M2's length;
    - a "trapezium" touching neither the scaphoid nor the trapezoid. Without this check, a fused thumb's finger ray was taken for it.
 
+   A metacarpal shaft that came out in two pieces (split along its length, or across the middle) is put together again, and a trapezium stuck to its neighbours is cut free when the piece that comes off is a real bone.
+
    The scaphoid (which gives the PAST) is the trapezium's neighbour that meets the radius. Otherwise it is the most proximal carpal neighbour that touches no metacarpal: the trapezoid meets M2 and the capitate M3. Its contact is often larger than the scaphoid's, and ranking by contact size used to give a PAST from the wrong bone.
 2. **Anatomy.** The tool finds the distal and proximal articular surfaces of the trapezium and the M2 facet. It measures the joint gap, pre-op M1 subluxation and the M1 canal profile every 1 mm.
+   - **Plausibility:** the two trapezial surfaces normally differ by 2–32° and lie 8–14 mm apart. Outside 38°, 7 mm or 15.5 mm the plan says so, because the trapezium is then probably outlined wrongly.
+   - **Side and palm:** the palm is found from the skin (the metacarpals lie right under the back of the hand). Without a second metacarpal the side is left blank rather than guessed.
    - **Cortex and canal:** 72 rays from the centre of each cross-section follow the HU profile. The endosteal and periosteal edges are where it falls to half the local cortical peak (between peak and marrow inside, between peak and soft tissue outside). This holds up where a global threshold fails: thin or porotic cortex, the metaphysis, and a bone the segmentation left hollow or split. The older threshold canal is the fallback when fewer than 70% of the rays show a cortex.
    - **Bone quality screen:** the cancellous HU of the capitate (median ≥ 2 mm inside the bone) and the second metacarpal cortical percentage (2MCP: cortex over total width at mid-diaphysis, radio-ulnar, from the rays). A **red card** appears below 307 HU (Johnson 2016, sens 86% / spec 94% vs DXA) or below 50% 2MCP (Schreiber 2017); an amber one when 2MCP is below 60%. The trapezium HU (the cup bed) is shown too. Case 1 screens osteoporotic on both (262 HU, 44%) and case 2 normal on both (402 HU, 68%). HU depend on the scanner and kernel, so this is a prompt for DXA, not a diagnosis.
 3. **Automatic plan (TOUCH defaults).**
@@ -43,10 +47,11 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
    - the stem in the M1, along the stem (AP and lateral).
 
    The planned cuts are drawn on them. Surgeons can check bone stock, screw tracks and stem fit as on a film. A wrong identification is also obvious at a glance.
-6. **Checks.**
+6. **Checks.** *Plan at a glance*, at the top of the panel, sums them up: cup against the PAST, cup in bone, stem in the canal, thumb length, and whatever needs a look.
    - Cup containment and the thinnest bone wall.
    - Trapezium remaining under the cup pole.
-   - Canal fill.
+   - Canal fill, and how far the stem runs from the middle of the canal (mean and worst).
+   - TRAST angle: how far the trapezoid facet leans in under the cup, from the normal of the PAST (Van Royen 2024: mean 33°, perforation likelier from 35°). Before 23 December 2026 the tool measured it from the plane of the PAST, i.e. 90° minus the published angle, and so warned about the roomy trapeziums. In 3D, 27 of 35 healthy wrists reach 35°, so it is mentioned as a note only when the planned cup is also short of bone.
    - Cup tilt relative to the scaphotrapezial surface.
    - Lengthening versus the target, with warnings.
 7. **Dynamic impingement.** The thumb is taken through radial × palmar abduction, with pronation coupled to opposition. Every pose is tested for:
@@ -67,18 +72,20 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
   - Two points on a known length.
   - For a PNG/JPEG with no marker, an estimate from the M2 length (66 mm assumed, ±7%), flagged as approximate.
 - **Two clicks: the M1 head (MCP joint line) and the M1 base (CMC joint line).** The landmark assistant then does the rest:
-  - It straightens the image along M1 and re-fits the axis to the shaft edges.
-  - It snaps both ends to the joint gaps.
+  - It straightens the image along M1, re-fits the axis to the shaft edges, and snaps both ends to the joint gaps.
   - It places the canal walls at the isthmus (the endosteal radius is where each cortical band is brightest).
-  - It tracks the trapezium's distal edge outward from the axis to find both DAST edges, and finds the STT gap along the surface normal.
+  - **Trapezium:** five small neural networks (268,000 weights each) read the two trapezial surfaces, distal (DAST) and proximal (PAST), and the middle of the canal. They run in the browser like everything else. Each looks at the joint twice, slightly shifted, turned or mirrored. The median counts, and the scatter says how far to trust it.
+  - They learned from simulated radiographs of hand CTs, where the true surfaces are known, not from hand-drawn lines.
+  - When their own answer says that the clicks were off, they look again from the corrected place. They also decide whether an image is inverted (bone dark); a manual toggle stays available.
+  - **Guided check:** PAST, canal, DAST, one after the other, each zoomed in. Points can be dragged with a magnifier, nudged with the arrow keys and undone. The plan is marked provisional until the check is done.
   - Points it placed are marked *auto*. A point you move stays put, and the rest follow when an M1 point moves.
-  - It warns when it can't find something: no CMC gap, unclear trapezial edges (it falls back to the M1 base width), no canal, or an implausible M1 length or width.
-  - Inverted images (bone dark) are detected, and a manual toggle covers the misses.
+  - It warns when the PAST readings scatter by more than 5°, when the two surfaces differ by more than 40° or lie less than 6 mm or more than 18 mm apart, when two readings of the canal disagree, and when M1's length or width is implausible.
   - M2 and the arch points stay optional clicks.
 - The tool templates the cup, stem and neck and reports lengthening, stem fill, residual trapezium, the arch deficit and the Ledoux ratio.
 - **Defaults** from the TOUCH technique and post-op series:
   - M1 resection 5 mm from the base joint line.
-  - Cup centred on the DAST, 2 mm below the surface.
+  - Cup parallel to the PAST, as in the CT plan, centred on the DAST, 2 mm below the surface.
+  - Stem on the middle of the canal, not on the line between the two M1 clicks.
   - The cup's 0.5–1 mm countersink is in its proud setting.
 
 ### Export
@@ -134,13 +141,57 @@ Three de-identified cases with known TOUCH implants (not distributed). Cases 1 a
 | 3 | C9 cup (measured), stem 4 | X-ray mode on the pre-op AP: stem 3–4, depending on the canal reading |
 | 4 | CMC1 fusion (plate and screws), takedown planned | C9 cup, stem XS, 7.4 mm M1 squaring cut, −0.7 mm net length vs the fused thumb; cup parallel to the PAST after the default cut (18° radial if the cut is moved 4 mm distally, with a note to turn the cut); old screw tracks under 56% of the cup bed (graft warning) |
 
-Public data (synthetic CT voxelised from the Brown University carpal surface meshes, CC BY-NC 4.0, all 19 subjects with meshes, 38 wrists, 37 with a usable reference PAST; true bone labels, PAST taken from the mesh contact with the scaphoid): the PAST the planner finds is 2.1° from the true one on average (0.4–7.3°) in 36. In the 37th the scaphoid was taken as M2, because these models' metacarpals are 30 mm stubs as long as the scaphoid, and the shape estimate below then ignores the true facet (51°). The cup is parallel to the PAST in 35 of 37 wrists and tilted 6° and 12° in two, to stay in bone; on average 1.9% of the cup surface lies outside the trapezium. SimTK cmc-ssm (healthy thumb metacarpal + trapezium surfaces, Schneider 2018; 16 subjects voxelised the same way, no scaphoid so no PAST): the distal trapezial surface is found 4.6° (0.3–9.6°) and 0.6 mm from its mesh contact; cup C9 in all, 0.2% outside the trapezium on average. When no scaphoid is identified (out of the scan, merged with the trapezium in STT arthritis, not recognised) the PAST is estimated from the trapezium's own shape: the mean outward normal of the trapezium surface facing away from the distal facet, excluding surface that faces M1, M2 or the trapezoid, then a flat-facet fit. Tested with the scaphoid hidden: 36 Brown wrists 5.6° mean / 19° worst from the mesh PAST (the old fallback, the distal facet normal: 12.9° / 34°); with the scaphoid-based PAST as the reference, case 1 31° (old 37°), case 2 7° (24°), gout hand 5° (17°). The plan marks the PAST as estimated and asks to check the cup tilt against the scan. Gout hand dual-energy CT (Zenodo 14283402, CC BY 4.0), one patient, both hands cropped at the thumb base like the app's thumb picker: the bones are found on both sides (fixed: a phalanx cut by the crop edge had made the thumb metacarpal look like a carpal bone). One thumb metacarpal measures 62 mm, so the length check asks the surgeon to confirm it. On the other hand the cup sits parallel to the PAST with full cover, and the bone screen is normal (capitate 425 HU).
+### Public hand CTs, planned as in the app (December 2026)
+
+23 thumbs of 12 patients from the gout hand dual-energy CTs of Zenodo record 14283402 (CC BY 4.0): scan preview, a click on the thumb base, segmentation, automatic plan. These are gouty hands with erosions and tophi, and some have thin cortices.
+
+| | Before 23 Dec 2026 | Now |
+|---|---|---|
+| Planned | 12 of 23, several on a wrong bone | 21 of 23 |
+| Cup parallel to the PAST | | 18 of 21 at 0°; the others 6°, 6° and 21° (the last one with a warning) |
+| Stem to canal centreline | | 0.54 mm on average (0.32–0.79 per thumb), 0.94 mm at the worst level |
+| Stem outside bone | | 0% |
+
+- The two thumbs not planned belong to one patient: the trapezium, trapezoid and M2 come out as one bone there, and the app says so.
+- In four of the 21 the plan warns that the trapezium is probably outlined wrongly (surfaces too far apart or too steep against each other). In one of them the capitate had been taken for the scaphoid.
+- In 10 of the 21 the default plan lengthens the thumb by 2.0–2.5 mm even with the shortest neck. The default M1 resection is unchanged; cutting 0.5 mm more brings them to 2 mm.
+
+### Wrists with a known PAST
+
+Synthetic CT voxelised from the Brown University carpal surface meshes (CC BY-NC 4.0, 19 subjects, 37 wrists with a usable reference; the PAST is taken from the mesh contact with the scaphoid): the planned cup is 2.4° from the true PAST on average (median 1.8°, worst 7.3°). Before it was 3.8° on average and 51° in the worst wrist, where the scaphoid had been taken for M2.
+
+SimTK cmc-ssm (healthy thumb metacarpal and trapezium surfaces, Schneider 2018; 16 subjects, no scaphoid, so no PAST): the distal trapezial surface is found 4.6° (0.3–9.6°) and 0.6 mm from its mesh contact; cup C9 in all, 0.2% outside the trapezium on average.
+
+When no scaphoid is identified (out of the scan, merged with the trapezium in STT arthritis, not recognised), the PAST is estimated from the trapezium's own shape: the mean outward normal of the surface facing away from the distal facet, without what faces M1, M2 or the trapezoid, then a flat-facet fit. With the scaphoid hidden, 36 Brown wrists came out 5.6° on average and 19° at worst from the mesh PAST (the distal facet normal: 12.9° and 34°). The plan marks the PAST as estimated and asks to check the cup tilt against the scan.
+
+### X-ray mode, after two clicks
+
+On simulated radiographs the true PAST is known. 64 films (37 AP of the thumb, 27 PA of the hand) were made from the Brown wrists, which the networks never saw in training, with both clicks up to 2 mm off:
+
+| | Before 23 Dec 2026 | Now |
+|---|---|---|
+| Planned | 52 of 64 | 64 of 64 |
+| Cup to true PAST, median | 27° | 5.2° |
+| 90th percentile | 42° | 13° |
+| Within 10° | 13% | 81% |
+| Stem to canal centreline, mean (same 52 films) | 0.6 mm | 0.75 mm |
+| Its worst level, 90th percentile | 3.5 mm | 2.7 mm |
+
+- The old cup followed the distal surface, which is why it was so far off. The stem was already near the canal line and did not gain on these films.
+- The app marks 17 of the 64 as uncertain. Among the 47 it does not mark, the cup is a median 4.9° off, 11° at the 90th percentile and **19° at worst**. So the PAST line has to be checked on every film; the guided check starts with it.
+- On simulated films of gout patients left out of the training, the PAST came out a median 3° off, 12–14° at the 90th percentile.
+- 65 real wrist radiographs of GRAZPEDWRI-DX (children and adolescents, no reference measurements): the marks lie on the joint surfaces by eye in all of them except one wrist with destroyed carpal bones, which the app marks as uncertain. Moving both clicks by up to 2 mm turned the PAST by a median 0.4°, by 1–2° at the 90th percentile and by less than 3° in every film.
+- The 15 films used earlier (8 pre-op views of cases 1–3, 7 figures from papers) are harder: laterals, plates, printed letters. There the PAST turns by a median 1.3° and by 9° at the 90th percentile, and 6 of the 15 are marked as uncertain.
+- These films showed that about one in ten ordinary radiographs had been taken for a negative. The networks now decide that.
+- The networks learned from ten patients only. Severe collapse, metal and an excised trapezium were not among them.
+
+### M1–M2 arch
 
 M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by eye: case 1 +7.5 mm vs +6.0 to +7.6 mm; case 2 +2.2 mm vs +0.5 to +1.9 mm. In the CT scan position the automatic arch hit its ±8 mm search limit on case 1.
 
 ## Testing
 
-- **Unit tests** (`npm test`): X-ray landmark assistant on a synthetic radiograph, implant catalogue and provenance, cup profiles, stem taper, neck geometry, 2D templating arithmetic, angle round-trips, arch deficit, cup cavity distance, and PDF structure (xref offsets).
+- **Unit tests** (`npm test`): X-ray landmark assistant on a synthetic radiograph and, with the networks, on a simulated one with known truth; split metacarpal shafts, the scaphoid after a fusion takedown, cup parallel to the PAST, stem centring, scanner table removal, implant catalogue and provenance, cup profiles, stem taper, neck geometry, 2D templating arithmetic, angle round-trips, arch deficit, cup cavity distance, and PDF structure (xref offsets).
 - **End-to-end** in headless Chromium:
   - Both reference cases: segmentation, identification, auto plan, motion map, CT-derived radiograph, PDF, plan JSON save and reload.
   - Real pre-op radiographs in X-ray mode: on case 2 the automatic stem was XS, matching the implant used.
@@ -152,15 +203,15 @@ M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by e
 - **X-ray landmark assistant:**
   - **Synthetic radiograph** (unit test): a tubular M1 with a canal, joint gaps, a trapezium and a scaphoid. Joints are found within 1.2 mm from clicks 2–3 mm off. All points agree within 1 mm between two different click pairs. Inverted grey scale is detected, and clicks on soft tissue give warnings.
   - **Real films, two clicks:** the 8 pre-op views of cases 1–3 plus 7 hand figures from open-access papers (PMC).
-  - **Click error:** with ±3 mm on both clicks (10 trials per image), the median shift was 0.3 mm (M1 ends), 0.3 mm (canal), 0.6 mm (DAST) and 0.7 mm (STT). The worst 10% still move 4–11 mm: oblique thumb views and low-resolution journal JPEGs.
-  - **Stem size:** on the pre-op views where the canal was found, the automatic stem was within one size of the implanted stem in 6 of 6 (case 3: stem 4 = implanted; case 1: XS–1 vs 0; case 2: XS–0 vs XS).
+  - **Click error:** see *X-ray mode, after two clicks* above.
+  - **Stem size:** on the 5 pre-op views with a sound canal reading the automatic stem was within one size of the implanted one, and equal to it in 2 (case 1: 0 and XS vs 0; case 2: 0 and 0 vs XS; case 3: 4 vs 4). On a sixth view (case 2, lateral) the canal was misread as 2.2 mm; the app then takes the smallest stem and says that it is wider than the canal. The size is read at the proximal end of the narrow stretch of the canal, where a tapering stem is thickest.
   - **Lateral views:** the canal is not read on the lateral view of case 3, so size the stem on the AP.
   - **Not handled:** a trapezium already excised (LRTI) gives a meaningless DAST, and fully automatic M1 detection with no clicks is not reliable yet. A classical shaft detector picked the right bone in 0 of 15 labelled films, so it is not used in the app.
 - **Implant geometry check:** a published post-operative case with known sizes (stem 1, M 15° neck, C9 cup; CC BY 4.0) confirmed the stem-1 length to within 1 mm.
 
 ## Large scans
 
-When the bony region is larger than a single hand (two hands, a whole arm, feet...), the app shows a bone projection and asks you to click the thumb base. Only a 150 mm cube around that point is analysed, which keeps the analysis fast and picks the right thumb.
+When the bony region is larger than a single hand (two hands, a whole arm, feet...), the app shows a bone projection and asks you to click the thumb base. Only a 150 mm cube around that point is analysed, which keeps the analysis fast and picks the right thumb. The scanner table is removed first. *Other thumb* in the plan view goes back to the picture, to plan the other hand or click again without opening the files a second time.
 
 ## Development
 
@@ -171,7 +222,7 @@ npm test        # unit tests (node:test)
 npm run build   # dist/ (deployed to GitHub Pages by the workflow)
 ```
 
-- `src/cmc/`: segmentation, anatomy, planning, kinematics, meshing, implant catalogue, 2D templating, X-ray landmark assistant (`xrauto.js`, image kit `xrimg.js`).
+- `src/cmc/`: segmentation, anatomy, planning, kinematics, meshing, implant catalogue, 2D templating, X-ray landmark assistant (`xrauto.js`, image kit `xrimg.js`, networks `xrnet.js` and `xrnet-weights.js`).
 - `src/dicom/`: DICOM loader (CT series and radiographs; JPEG/JPEG-LS/JPEG 2000 via WASM codecs).
 - `src/worker/`: the analysis worker.
 - `src/app/`: the user interface (three.js viewer, 2D image editor, impingement map, PDF writer).

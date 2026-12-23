@@ -747,8 +747,9 @@ export function refineM1(f, head0, base0, mmPerPx, opts = {}) {
     // isthmus: smooth the width profile over 3 mm and take the minimum
     const sm = shaft.map((c) => { const near = shaft.filter((d) => Math.abs(d.t - c.t) <= 1.5); return { ...c, ws: median(near.map((d) => d.w)) }; });
     const lo = Math.min(...sm.map((c) => c.ws)), flat = sm.filter((c) => c.ws <= lo + 0.25);
-    // an evenly wide canal has no single narrowest level: take the middle of the narrow stretch, not whichever level wins by a hair
-    const tm = flat.reduce((s, c) => s + c.t, 0) / flat.length, near = flat.filter((c) => Math.abs(c.t - tm) <= 2.5), use = near.length ? near : flat;
+    // an evenly wide canal has no single narrowest level: take the proximal end of the narrow stretch, where a tapering stem is
+    // thickest and so limits the size, not whichever level wins by a hair
+    const tm = flat[Math.floor(0.15 * flat.length)].t, near = flat.filter((c) => Math.abs(c.t - tm) <= 2.5), use = near.length ? near : flat;
     best = { t: tm, ws: lo, l: median(use.map((c) => c.l)), r: median(use.map((c) => c.r)) };
     out.pts.canalR = st.toImg(best.t, best.l); out.pts.canalU = st.toImg(best.t, best.r);
     out.m1.canalMm = best.ws; out.m1.isthmusFromBase = best.t - tBase;
