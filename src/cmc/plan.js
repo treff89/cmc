@@ -26,8 +26,13 @@ export const PLAN_RULES = {
   stemFillMax: 0.91, // largest stem filling at most this fraction of the canal (width and depth) at every level. Calibrated on 2 cases with the ray-measured canal: size 0 fills 0.87 (implanted) vs its size 1 0.95; XS implanted vs its size 0 0.94. (0.94 with the older threshold canal.)
   cupLevelPct: 0.3, // reference rim level: this percentile of the distal articular surface heights ("flush with the worn area")
   maxRUdeg: 20, // Brauns 2019: radial/ulnar inclination beyond 20° destabilises
-  lengthenWarnMm: 2, // lengthening beyond this (or beyond the arch deficit + this) is flagged (Decroix: de Quervain)
-  m1CutBeyondFacetMm: 2.0, // default M1 resection: this far distal to the centre of the M1 base articular surface
+  lengthenWarnMm: 2, // lengthening beyond this (or beyond the target + this) is flagged (Decroix 2026: de Quervain; others found no link)
+  archZeroMm: 1.5, // what the automatic arch reading shows on a joint that is not worn (healthy wrists: median +1 to +2)
+  archPlausibleMm: [-5, 10], // a reading outside this is more likely a misplaced arch point than the thumb (7 of 20 public CT thumbs)
+  archTargetMaxMm: 2, // the arch asks for a little length, not for all of it: healthy thumbs differ by +-3 mm, and of the two
+  // operated reference cases the one with a 7 mm deficit was lengthened by 1.3 mm
+  m1CutBeyondFacetMm: 2.5, // default M1 resection: this far distal to the centre of the M1 base articular surface (surgeon's
+  // preference; 2.0 before 23 Dec 2026. The two operated reference cases were cut 0.6 and 3.6 mm deeper than 2.0)
   m1CutBeyondOsteotomyMm: 0.5, // fusion takedown: the M1 face is already a saw cut; only square it to the M1 axis
   cupAimPerDeg: 1.5, // score per degree away from the aim (vs 3 per % of cup outside the bone, 1 per % thin wall): bone cover is
   // found by moving the cup (radially / less deep, Van Royen 2025), not by tilting it off the PAST
@@ -35,6 +40,25 @@ export const PLAN_RULES = {
   // distal-surface normal is used only when the PAST is not found
   cupProudMm: { conical: 1.0, spherical: 0.5, hemispherical: 0.5 }, // default height of the cup rim above the trapezial cut (surgeon's habit)
 };
+
+/**
+ * Length target (mm) from the M1-M2 arch deficit: what the wear has taken, as far as the arch can tell, between 0 and
+ * archTargetMaxMm, in steps of 0.5. `auto`: the arch points were placed automatically (they read archZeroMm too much).
+ */
+export function archTarget(deficitMm, { auto = true } = {}) {
+  if (deficitMm == null || !Number.isFinite(deficitMm)) return 0;
+  const d = deficitMm - (auto ? PLAN_RULES.archZeroMm : 0);
+  return Math.round(2 * Math.max(0, Math.min(PLAN_RULES.archTargetMaxMm, d))) / 2;
+}
+/** Neck of the family (same offset) of `neckId` whose lengthening, given by lengthOf(neck), comes closest to the target. */
+export function neckFor(sys, neckId, target, lengthOf) {
+  let best = null;
+  for (const n of sys.necks.filter((q) => q.offset === neckOf(sys, neckId).offset)) {
+    const err = Math.abs(lengthOf(n) - target);
+    if (!best || err < best.err - 1e-6) best = { n, err };
+  }
+  return best.n;
+}
 
 /** Default proud height for a cup. */
 export const cupProudDefault = (cup) => (cup && PLAN_RULES.cupProudMm[cup.shape]) ?? 0;
@@ -81,16 +105,9 @@ export function autoPlan(ctx, systemKey = 'touch', { lengthTarget = null } = {})
   for (const f of fits) if (f.fill <= PLAN_RULES.stemFillMax) pick = stemOf(sys, f.id);
   plan.stem.id = pick.id;
   // neck: same offset family as the default, length closest to the target lengthening
-  const def = neckOf(sys, sys.defaults.neck);
-  const fam = sys.necks.filter((n) => n.offset === def.offset);
   const target = lengthTarget != null ? lengthTarget : 0;
-  let best = null;
-  for (const n of fam) {
-    const ev = evaluatePlan(ctx, { ...plan, neck: { id: n.id, rot: 0 } }, { light: true });
-    const err = Math.abs(ev.length.lengtheningMm - target);
-    if (!best || err < best.err - 1e-6) best = { n, err };
-  }
-  plan.neck.id = best.n.id;
+  plan.lengthTarget = target;
+  plan.neck.id = neckFor(sys, sys.defaults.neck, target, (n) => evaluatePlan(ctx, { ...plan, neck: { id: n.id, rot: 0 } }, { light: true }).length.lengtheningMm).id;
   plan.auto = { stemFits: fits, lengthTarget: target };
   return plan;
 }
@@ -154,7 +171,11 @@ export function stemFits(ctx, sys, tCut) {
   const ok0 = ctx.canal.sections.filter((s) => s.ok && s.outer);
   const med = (k) => { const v = ok0.map((s) => s.outer[k]).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; };
   const mw = med('w'), md = med('d');
-  const secs = ok0.filter((s) => s.outer.w >= 0.5 * mw && s.outer.d >= 0.5 * md);
+  const kept = ok0.filter((s) => s.outer.w >= 0.5 * mw && s.outer.d >= 0.5 * md);
+  // the canal at a level is the middle one of three neighbouring readings: near the base, where the canal opens into
+  // spongy bone, single levels can read half the true width and would pick a stem two sizes too small
+  const mid3 = (i, k) => { const v = [i - 1, i, i + 1].map((j) => kept[j]).filter((q) => q && q.canal && Math.abs(q.t - kept[i].t) < 2.5).map((q) => q.canal[k]).sort((a, b) => a - b); return v.length === 3 ? v[1] : kept[i].canal[k]; };
+  const secs = kept.map((s, i) => (s.canal ? { t: s.t, outer: s.outer, canal: { w: mid3(i, 'w'), d: mid3(i, 'd') } } : s));
   const at = (t) => {
     let a = null, b = null;
     for (const s of secs) { if (s.t <= t) a = s; if (s.t >= t && !b) b = s; }
@@ -247,7 +268,9 @@ export function evaluatePlan(ctx, plan, { light = false } = {}) {
   res.length.target = target;
   // a quarter of a millimetre is within the measuring error: just past the limit is a note, not a warning
   if (lengtheningMm > target + PLAN_RULES.lengthenWarnMm + 0.25) warnings.push(`Lengthening ${lengtheningMm.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
-  else if (lengtheningMm > PLAN_RULES.lengthenWarnMm + 0.05 && target <= 0.5) notes.push(`Lengthening ${lengtheningMm.toFixed(1)} mm: more than 2 mm has been associated with de Quervain tenosynovitis (Decroix); justified only if the thumb column is short (M1–M2 arch).`);
+  else if (lengtheningMm > PLAN_RULES.lengthenWarnMm + 0.05 && target <= 0.5) notes.push(`Lengthening ${lengtheningMm.toFixed(1)} mm: more than 2 mm went with more de Quervain tenosynovitis in one series (Decroix 2026; others found no link). Justified if the thumb column is short (M1–M2 arch).`);
+  const shortest = !sys.necks.some((n) => n.offset === neck.offset && val(n.length) < val(neck.length) - 0.01);
+  if (shortest && !ctx.fusion && lengtheningMm > target + 1.5) notes.push(`The shortest neck still lengthens ${(lengtheningMm - target).toFixed(1)} mm more than the target: ${(Math.round(2 * (lengtheningMm - target)) / 2).toFixed(1)} mm more M1 resection would meet it.`);
   if (lengtheningMm < target - 2) warnings.push(`The thumb column stays ${(target - lengtheningMm).toFixed(1)} mm short of the target: risk of a loose joint / dislocation. Consider a longer neck.`);
   // ── orientation vs references ──
   const inc = incOf(ctx, a);

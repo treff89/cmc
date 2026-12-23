@@ -18,7 +18,7 @@ import openjpegWasm from '@cornerstonejs/codec-openjpeg/decodewasm';
 import { segmentHand, boneStats } from '../cmc/segment.js';
 import { blockFrame, defaultOsteotomy, splitFused, osteotomyFaces, metalNear, fusedBlockByMetal, tiltToPast, FUSION_RULES } from '../cmc/fusion.js';
 import { identifyBones, articularAnatomy, canalProfile, labelPoints, solidBone, boneContacts } from '../cmc/anatomy.js';
-import { planContext, autoPlan, evaluatePlan } from '../cmc/plan.js';
+import { planContext, autoPlan, evaluatePlan, archTarget } from '../cmc/plan.js';
 import { SYSTEMS } from '../cmc/implants.js';
 import { ctArch } from '../cmc/length.js';
 import { boneMesh } from '../cmc/mesh.js';
@@ -341,8 +341,9 @@ async function identifyAndPlan(ids, p0) {
   S = { ...S, id, art, canal, ctx, thumbPts: null, thumbChain: null };
   progress(p0 + 0.05, 'Planning the implant');
   await tick();
-  const plan = autoPlan(ctx, 'touch');
   const { arch, image } = apView(AP_DEFAULTS);
+  // the length to aim for: what the M1-M2 arch says the wear has taken (a little at most, see archTarget)
+  const plan = autoPlan(ctx, 'touch', { lengthTarget: archTarget(arch && arch.four && arch.pose ? arch.four.deficitMm : null) });
   const meshes = await allMeshes(seg, id, p0 + 0.08);
   const transfer = [...meshes.transfer];
   if (image) transfer.push(image.gray.buffer);

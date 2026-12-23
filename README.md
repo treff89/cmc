@@ -30,8 +30,9 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
      - Before December 2026 the aim blended in 20% of the distal-surface normal and penalised tilt weakly. Cases 1 and 2 then came out 12–16° radial to the PAST; they are now parallel with the same or better cover.
      - After a fusion takedown the distal face is a saw cut 50–60° off the PAST. The aim used to fall back to that face and tilted the cup ~55° off the PAST.
    - Stem: the largest size that fills ≤ 91% of the canal (width and depth, ray-measured canal), seated flush with the M1 cut. Its axis is fitted to the canal centreline (midway between the endosteal walls) over the stem's length, not to the whole-bone axis, so it sits centred in the canal.
-   - Neck: 15° offset, with its length chosen for the length target.
-   - Resection: the M1 base cut perpendicular to its axis, plus a volar beak cut.
+   - Neck: 15° offset, with the length that comes closest to the length target.
+   - Length target: taken from the M1–M2 arch, thumb by thumb. It is how far the M1 has sunk below the arch, less the 1.5 mm that joints without wear also show, and between 0 and 2 mm. The cap is there because healthy thumbs differ by about ±3 mm on the arch, and because case 1, with a deficit of about 7 mm, was lengthened by only 1.3 mm at surgery. The target can be typed over.
+   - Resection: the M1 base cut perpendicular to its axis, 2.5 mm beyond the centre of the articular surface (2.0 mm before 23 December 2026), plus a volar beak cut. If even the shortest neck lengthens more than 1.5 mm beyond the target, a note says how much more resection would meet it.
 4. **Manual adjustment.**
    - Implant system, cup, stem, neck and neck rotation.
    - Cup tilts and shift.
@@ -83,7 +84,8 @@ Everything runs in your browser. Scans are never uploaded: the page's Content-Se
   - M2 and the arch points stay optional clicks.
 - The tool templates the cup, stem and neck and reports lengthening, stem fill, residual trapezium, the arch deficit and the Ledoux ratio.
 - **Defaults** from the TOUCH technique and post-op series:
-  - M1 resection 5 mm from the base joint line.
+  - M1 resection 5.5 mm from the base joint line.
+  - Neck length closest to the target. The target is 0 until the four optional arch points are placed; then it follows the arch, up to 2 mm.
   - Cup parallel to the PAST, as in the CT plan, centred on the DAST, 2 mm below the surface.
   - Stem on the middle of the canal, not on the line between the two M1 clicks.
   - The cup's 0.5–1 mm countersink is in its proud setting.
@@ -137,7 +139,7 @@ Three de-identified cases with known TOUCH implants (not distributed). Cases 1 a
 | Case | Implanted | Auto plan |
 |---|---|---|
 | 1 | C9 cup, stem 0, S 15° neck | C9, stem 0, S 15° |
-| 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, S 15° (M = +2 mm, i.e. lengthening ~3 mm; the arch suggests a pre-op shortening) |
+| 2 | C9 cup, stem XS, M 15° neck | C9, stem XS, M 15° (+2.9 mm for an arch target of 2 mm; S would give +1.0 mm, so the choice between the two is close) |
 | 3 | C9 cup (measured), stem 4 | X-ray mode on the pre-op AP: stem 3–4, depending on the canal reading |
 | 4 | CMC1 fusion (plate and screws), takedown planned | C9 cup, stem XS, 7.4 mm M1 squaring cut, −0.7 mm net length vs the fused thumb; cup parallel to the PAST after the default cut (18° radial if the cut is moved 4 mm distally, with a note to turn the cut); old screw tracks under 56% of the cup bed (graft warning) |
 
@@ -154,7 +156,7 @@ Three de-identified cases with known TOUCH implants (not distributed). Cases 1 a
 
 - The two thumbs not planned belong to one patient: the trapezium, trapezoid and M2 come out as one bone there, and the app says so.
 - In four of the 21 the plan warns that the trapezium is probably outlined wrongly (surfaces too far apart or too steep against each other). In one of them the capitate had been taken for the scaphoid.
-- In 10 of the 21 the default plan lengthens the thumb by 2.0–2.5 mm even with the shortest neck. The default M1 resection is unchanged; cutting 0.5 mm more brings them to 2 mm.
+- With the M1 cut 0.5 mm deeper and the target from the arch, the default plan lengthens these thumbs by a median 1.5 mm (−0.3 to +2.8), against 2.0 mm (0.2 to 2.5) before. One is lengthened by more than 2 mm, against nine before. Because the stem then sits 0.5 mm deeper in a tapering canal, it is one size smaller in 6 of the 21. Cup direction and stem centring did not change.
 
 ### Wrists with a known PAST
 
@@ -182,12 +184,17 @@ On simulated radiographs the true PAST is known. 64 films (37 AP of the thumb, 2
 - On simulated films of gout patients left out of the training, the PAST came out a median 3° off, 12–14° at the 90th percentile.
 - 65 real wrist radiographs of GRAZPEDWRI-DX (children and adolescents, no reference measurements): the marks lie on the joint surfaces by eye in all of them except one wrist with destroyed carpal bones, which the app marks as uncertain. Moving both clicks by up to 2 mm turned the PAST by a median 0.4°, by 1–2° at the 90th percentile and by less than 3° in every film.
 - The 15 films used earlier (8 pre-op views of cases 1–3, 7 figures from papers) are harder: laterals, plates, printed letters. There the PAST turns by a median 1.3° and by 9° at the 90th percentile, and 6 of the 15 are marked as uncertain.
+- 40 thumbs from 20 hand films of NHANES III (US National Center for Health Statistics; adults of 60 and over, several with thumb-base arthritis), drawn at random: all 40 were planned. The PAST line was a median 4.5° from a line marked by eye beforehand, within 10° in 36 of 40, and 18° at worst; part of that is the curve of the surface, which has no single angle. In subluxed, arthritic joints the **distal** surface came out up to 25° too steep. It sets where the cup is centred, not its tilt, so check it there.
 - These films showed that about one in ten ordinary radiographs had been taken for a negative. The networks now decide that.
 - The networks learned from ten patients only. Severe collapse, metal and an excised trapezium were not among them.
 
 ### M1–M2 arch
 
 M1–M2 arch, simulated AP view from CT vs the real pre-op radiograph, read by eye: case 1 +7.5 mm vs +6.0 to +7.6 mm; case 2 +2.2 mm vs +0.5 to +1.9 mm. In the CT scan position the automatic arch hit its ±8 mm search limit on case 1.
+
+The arch is a rough guide. On 17 healthy Brown wrists it read +1.9 mm at the median with a spread of ±3.3 mm (one standard deviation), and left and right of the same person differed by 1.6 mm. That is why the plan subtracts 1.5 mm and never asks for more than 2 mm. On the public CTs 7 of 20 readings were outside −5 to +10 mm; the app then says that an arch point is probably misplaced. Check the four points on the X-ray view.
+
+On the post-op films of cases 1 and 2 the M1 had been cut 8.7 and 9.5 mm from its base, against 8.1 and 5.9 mm in the earlier default plan, and the thumbs came out about 1.3 mm and 0–2.5 mm longer.
 
 ## Testing
 

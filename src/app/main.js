@@ -11,7 +11,7 @@ import { XR_AUTO_KEYS } from '../cmc/xrauto.js';
 import { drrPixel } from '../cmc/drr.js';
 import { applyPose as poseThumb } from '../cmc/apview.js';
 import { stemSection, cupProfile, cupOf, stemOf } from '../cmc/implants.js';
-import { cupProudDefault, PLAN_RULES } from '../cmc/plan.js';
+import { cupProudDefault, PLAN_RULES, archTarget } from '../cmc/plan.js';
 import { rotAxis, mvec, unit as vunit } from '../cmc/vec.js';
 import { mountSurvival } from './survival.js';
 
@@ -259,7 +259,7 @@ function onAnalyzed(a) {
   st.pickBones = false;
   renderTools();
   const pend = st.pendingPlan;
-  st.plan = pend && pend.plan ? { ...pend.plan } : { ...a.plan, lengthTarget: 0 };
+  st.plan = pend && pend.plan ? { ...pend.plan } : { ...a.plan };
   if (pend && pend.functional) st.functional = { ...pend.functional };
   st.pendingPlan = null;
   // X-ray view: CT-derived radiograph (thumb moved to the radiographic position) with the length landmarks placed
@@ -498,6 +498,13 @@ function onApView(m) {
   setCtRadiograph(st.a, keep);
   if (st.view === 'xray') img2d.resize();
   renderPanel();
+}
+
+/** The four arch points are where the app put them (nobody has corrected them). */
+function archUntouched() {
+  const x = st.xr; if (!x || !x.fromCT || !st.a) return false;
+  const a = autoDrrLandmarks(st.a);
+  return ['arch1', 'arch2', 'arch3', 'beak'].every((k) => a[k] && x.pts[k] && Math.hypot(a[k][0] - x.pts[k][0], a[k][1] - x.pts[k][1]) < 0.5);
 }
 
 function autoDrrLandmarks(a) {
@@ -875,13 +882,15 @@ function renderLengthCard(P) {
       el('span', { class: 'k' }, 'Ledoux M1/M2 ratio (pre → post)'), el('span', { class: 'v' }, led ? `${led.ratio.toFixed(2)} → ${((led.columnMm + (L || 0)) / led.m2Mm).toFixed(2)}` : '—')),
     field('Target lengthening (mm)', num(target, 0.5, (v) => { plan.lengthTarget = v; requestEval(); }), el('span', { class: 'faint' }, ' — 0 = iso-length')),
     el('div', { class: 'toolbar' },
-      el('button', { class: 'btn small', disabled: !(arch && Number.isFinite(arch.deficitMm)), onclick: () => { plan.lengthTarget = Math.max(0, Math.round(arch.deficitMm * 2) / 2); worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget }); } }, 'Use the arch as target'),
+      el('button', { class: 'btn small', disabled: !(arch && Number.isFinite(arch.deficitMm)), onclick: () => { plan.lengthTarget = archTarget(arch.deficitMm, { auto: archUntouched() }); worker.postMessage({ type: 'auto', system: plan.system, lengthTarget: plan.lengthTarget }); } }, 'Use the arch as target'),
       el('button', { class: 'btn small ghost', onclick: () => setView('xray') }, 'Adjust the arch on the X-ray view')),
     st.xr && st.xr.fromCT ? el('div', { class: 'w note' }, st.a.drr && st.a.drr.pose
       ? `Arch measured on the CT seen as an AP radiograph with the thumb moved to ${fmt(st.a.drr.pose.to.ra, 0, '°')} radial abduction (scan position ${fmt(st.a.drr.pose.from.ra, 0, '°')} radial, ${fmt(st.a.drr.pose.from.pa, 0, '°')} palmar). The four arch points were placed automatically: check them on the X-ray view.`
       : 'The X-ray view shows the thumb where the scan has it, not in the radiographic position: place the four arch points by hand, or switch the view to the simulated radiograph.') : null,
+    !(st.a && st.a.fusion) && arch && (arch.deficitMm < PLAN_RULES.archPlausibleMm[0] || arch.deficitMm > PLAN_RULES.archPlausibleMm[1]) ? el('div', { class: 'w bad' }, `The arch reads ${sgn(arch.deficitMm)}, which is hardly possible: one of its four points is probably in the wrong place. Correct them on the X-ray view, then use the arch as target again.`) : null,
+    !(st.a && st.a.fusion) && arch && Number.isFinite(arch.deficitMm) ? el('div', { class: 'w note' }, `The target comes from the arch: how far the M1 has sunk below it${archUntouched() ? `, less the ${PLAN_RULES.archZeroMm} mm that joints without wear show` : ''}, but never more than ${PLAN_RULES.archTargetMaxMm} mm, because healthy thumbs differ by about ±3 mm. The neck that comes closest is chosen. Type another target if you want more or less length.`) : null,
     st.a && st.a.fusion ? el('div', { class: 'w note' }, 'Fusion takedown: the arch and the Ledoux ratio read the fused thumb, with the M1 base at the cut, so they are only a rough guide here. Lengthening is measured against the fused thumb: 0 keeps its present length.') : null,
-    el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (an arch broken by M1 collapse → lengthen by the deficit; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension, de Quervain).')));
+    el('p', { class: 'src' }, 'Arch: Duché & Trabelsi, Hand Surg Rehabil 2022 (arch broken by M1 collapse → lengthen; conserved → iso-length). Lengthening > 2 mm beyond the target is flagged (over-tension; de Quervain in Decroix 2026).')));
 }
 
 function renderChecks(P) {
@@ -1074,7 +1083,7 @@ function startXray(img) {
 }
 
 /** A saved X-ray plan. Plans from before 2026-12-23 have no PAST edges and no stem shift: they open as they were (cup on the distal surface). */
-function loadXrPlan(d) { const x = st.xr; Object.assign(x, d, { settings: { ...xrDefaults((d.settings && d.settings.system) || 'touch'), ...(d.settings || {}) }, check: null, checked: d.checked || (d.pts && !d.pts.pastR ? [...XR_AUTO_KEYS] : []) }); }
+function loadXrPlan(d) { const x = st.xr; Object.assign(x, d, { settings: { ...xrDefaults((d.settings && d.settings.system) || 'touch'), ...(d.settings ? { autoNeck: false, lengthAuto: false, ...d.settings } : {}) }, check: null, checked: d.checked || (d.pts && !d.pts.pastR ? [...XR_AUTO_KEYS] : []) }); }
 
 /** Points found automatically and not yet confirmed are drawn hollow. */
 const xrUnchecked = () => { const x = st.xr; return (x.auto || []).filter((k) => x.pts[k] && !(x.checked || []).includes(k)); };
@@ -1254,11 +1263,11 @@ function renderXrayPanel(P) {
   // implant
   const s = x.settings;
   cards.implant = (el('div', { class: 'card' }, el('h3', {}, 'Implant'),
-    field('System', select(Object.values(SYSTEMS).map((q) => ({ value: q.key, label: `${q.name} — ${q.maker}` })), sysKey, (v) => upd(() => { Object.assign(s, xrDefaults(v), { magnification: s.magnification, lengthTarget: s.lengthTarget }); }))),
+    field('System', select(Object.values(SYSTEMS).map((q) => ({ value: q.key, label: `${q.name} — ${q.maker}` })), sysKey, (v) => upd(() => { Object.assign(s, xrDefaults(v), { magnification: s.magnification, lengthTarget: s.lengthTarget, lengthAuto: s.lengthAuto }); }))),
     el('div', { class: 'grid2' },
       field('Cup', select(sys.cups.map((c) => ({ value: c.id, label: `${c.shape} Ø${val(c.d)}` })), s.cup, (v) => upd(() => { const was = cupProudDefault(cupOf(sys, s.cup)); s.cup = v; if ((s.cupProud ?? was) === was) s.cupProud = cupProudDefault(cupOf(sys, v)); }))),
       field('Stem', select([{ value: 'auto', label: `auto${r.ok && s.autoStem ? ` (${r.ids.stem})` : ''}` }, ...sys.stems.map((q) => ({ value: q.id, label: `${q.id} · ${val(q.length)} mm` }))], s.autoStem ? 'auto' : s.stem, (v) => upd(() => { s.autoStem = v === 'auto'; if (v !== 'auto') s.stem = v; }))),
-      field('Neck', select(sys.necks.map((n) => ({ value: n.id, label: n.label })), s.neck, (v) => upd(() => { s.neck = v; }))),
+      field('Neck', select([{ value: 'auto', label: `auto${r.ok && s.autoNeck ? ` (${r.ids.neck})` : ''}` }, ...sys.necks.map((n) => ({ value: n.id, label: n.label }))], s.autoNeck ? 'auto' : s.neck, (v) => upd(() => { s.autoNeck = v === 'auto'; if (v !== 'auto') s.neck = v; }))),
       field('Neck offset seen in this view (°)', num(s.neckInView, 15, (v) => upd(() => { s.neckInView = v; }))),
       field('M1 resection from base (mm)', num(s.cutMm, 0.5, (v) => upd(() => { s.cutMm = v; }))),
       field('Trapezial resection below the surface (mm)', num(s.cupDepth, 0.5, (v) => upd(() => { s.cupDepth = v; }))),
@@ -1268,12 +1277,12 @@ function renderXrayPanel(P) {
       field('Cup shift along the joint (mm)', num(s.cupShift || 0, 0.5, (v) => upd(() => { s.cupShift = v; }))),
       field('Stem shift across the canal (mm)', num(s.stemShift || 0, 0.25, (v) => upd(() => { s.stemShift = v; }))),
       field('Stem tilt from the canal axis (°)', num(s.stemTilt || 0, 0.5, (v) => upd(() => { s.stemTilt = v; }))),
-      field('Target lengthening (mm)', num(s.lengthTarget, 0.5, (v) => upd(() => { s.lengthTarget = v; })))),
+      field('Target lengthening (mm)', num(r.ok ? r.target : s.lengthTarget, 0.5, (v) => upd(() => { s.lengthTarget = v; s.lengthAuto = false; })))),
     s.cupTilt || s.cupShift || s.stemShift || s.stemTilt ? el('button', { class: 'btn small', onclick: () => { img2d.remember(); upd(() => { s.cupTilt = s.cupShift = s.stemShift = s.stemTilt = 0; }); } }, 'Back to automatic position') : el('p', { class: 'small muted' }, 'Drag the green squares on the image to move the cup or stem, the blue one to turn the stem.'),
     r.stemFits && r.stemFits.length ? el('table', { class: 'fits' }, el('tr', {}, el('th', {}, 'stem'), ...r.stemFits.map((f) => el('th', {}, f.id))), el('tr', {}, el('td', {}, 'canal fill'), ...r.stemFits.map((f) => el('td', { class: f.fill > 1 ? 'bad' : f.fill <= XR_FILL_MAX ? 'ok' : '' }, Number.isFinite(f.fill) ? `${Math.round(100 * f.fill)}%` : '—')))) : null,
     el('p', { class: 'src' }, `${sys.srcNote} Neck offset: a 15° neck turned toward the palm is seen almost end-on on an AP view (0°) and fully on a lateral view (±90° → ±15°).`)));
   if (r.ok) {
-    const L = r.mm.lengthening, tgt = s.lengthTarget || 0;
+    const L = r.mm.lengthening, tgt = r.target;
     cards.result = (el('div', { class: 'card' }, el('h3', {}, 'Result'),
       xrUnchecked().length ? el('div', { class: 'w note' }, 'Provisional: the automatic points have not been checked yet.') : null,
       el('div', { class: 'kv' },
@@ -1287,7 +1296,9 @@ function renderXrayPanel(P) {
         el('span', { class: 'k' }, 'M1 length (base–head)'), el('span', { class: 'v' }, fmt(r.mm.m1Length, 1, ' mm')),
         el('span', { class: 'k' }, 'Ledoux M1/M2 ratio (pre → post)'), el('span', { class: 'v' }, r.ledoux ? `${r.ledoux.ratio.toFixed(2)} → ${r.ledoux.ratioPost.toFixed(2)}` : '—'),
         el('span', { class: 'k' }, 'M1–M2 arch: M1 shortening'), el('span', { class: 'v' }, r.arch && Number.isFinite(r.arch.deficitMm) ? sgn(r.arch.deficitMm) : '—')),
-      r.arch && Number.isFinite(r.arch.deficitMm) ? el('button', { class: 'btn small', onclick: () => upd(() => { s.lengthTarget = Math.max(0, Math.round(r.arch.deficitMm * 2) / 2); }) }, 'Use the arch as target') : null,
+      r.arch && Number.isFinite(r.arch.deficitMm)
+        ? s.lengthAuto ? el('p', { class: 'small muted' }, `Target ${sgn(tgt)}: from the arch, never more than ${PLAN_RULES.archTargetMaxMm} mm because healthy thumbs differ by about ±3 mm.`) : el('button', { class: 'btn small', onclick: () => upd(() => { s.lengthAuto = true; }) }, 'Use the arch as target')
+        : s.lengthAuto ? el('p', { class: 'small muted' }, 'Target 0 (same length). To make up for length lost to wear, place the four optional arch points: the target and the neck follow.') : null,
       el('div', { class: 'warnings' }, r.warnings.map((w) => el('div', { class: 'w bad' }, w)))));
   } else if (r.missing && r.missing.length) cards.result = (el('div', { class: 'w note' }, `Place: ${r.missing.map((k) => (XR_LANDMARKS.find((d) => d.key === k) || {}).short || k).join(', ')}`));
   else if (!x.mmPerPx) P.append(el('div', { class: 'w bad' }, 'The image has no pixel size: calibrate it (two points on a known length, or the M2 estimate) to see the plan.'));

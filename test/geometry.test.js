@@ -5,6 +5,7 @@ import { dirFor, anglesOf } from '../src/cmc/kinematics.js';
 import { cavityDistance } from '../src/cmc/mesh.js';
 import { archDeficit } from '../src/cmc/length.js';
 import { TOUCH, cupProfile } from '../src/cmc/implants.js';
+import { archTarget, PLAN_RULES } from '../src/cmc/plan.js';
 
 test('anatomical angles round-trip', () => {
   const frame = { distal: [0, 1, 0], radial: [1, 0, 0], palmar: [0, 0, 1] };
@@ -14,10 +15,35 @@ test('anatomical angles round-trip', () => {
   }
 });
 
+test('length target from the arch: a little, never all of a big deficit', () => {
+  assert.equal(archTarget(null), 0); assert.equal(archTarget(NaN), 0); assert.equal(archTarget(-4), 0);
+  assert.equal(archTarget(PLAN_RULES.archZeroMm), 0); // what a joint without wear reads
+  assert.equal(archTarget(PLAN_RULES.archZeroMm + 1.1), 1);
+  assert.equal(archTarget(9), PLAN_RULES.archTargetMaxMm);
+  assert.equal(archTarget(1.5, { auto: false }), 1.5); // points placed by hand are taken as they are
+});
+
+test('X-ray plan: the neck follows the target, and the target the arch', () => {
+  // M1 along +y, M2 beside it; the arch: a circle of radius 200 px (20 mm) through the first three points, the beak on it or 40 px (4 mm) short of it
+  const pts = { m1base: [100, 100], m1head: [100, 500], dastR: [80, 90], dastU: [120, 90] };
+  const st = { ...xrDefaults('touch'), cupDepth: 0, cupProud: 0, cutMm: 4.5, neckInView: 0 };
+  const none = xrPlan(pts, 0.1, st);
+  assert.equal(none.target, 0); assert.equal(none.ids.neck, 'S15'); // 1 + 4.5 - 5.2 = -0.3 mm: same length
+  const c = [300, 300], on = (deg) => [c[0] + 200 * Math.cos(deg * Math.PI / 180), c[1] + 200 * Math.sin(deg * Math.PI / 180)];
+  const arch = { arch1: on(300), arch2: on(250), arch3: on(170), beak: on(210) }, broken = { ...arch, beak: [arch.beak[0], arch.beak[1] - 40] };
+  const kept = xrPlan({ ...pts, ...arch }, 0.1, st), sunk = xrPlan({ ...pts, ...broken }, 0.1, st);
+  assert.ok(Math.abs(kept.arch.deficitMm) < 0.05 && kept.target === 0 && kept.ids.neck === 'S15');
+  assert.ok(Math.abs(sunk.arch.deficitMm - 4) < 0.05, String(sunk.arch.deficitMm));
+  assert.equal(sunk.target, PLAN_RULES.archTargetMaxMm); assert.equal(sunk.ids.neck, 'M15');
+  // a typed target and a neck picked by hand both win over the arch
+  assert.equal(xrPlan({ ...pts, ...broken }, 0.1, { ...st, lengthAuto: false, lengthTarget: 0 }).ids.neck, 'S15');
+  assert.equal(xrPlan({ ...pts, ...broken }, 0.1, { ...st, autoNeck: false, neck: 'L15' }).ids.neck, 'L15');
+});
+
 test('X-ray plan: lengthening follows the neck length', () => {
   // M1 along +y (image down = distal? here head below base), trapezium surface 2 mm proximal to the base
   const pts = { m1base: [100, 100], m1head: [100, 400], dastR: [80, 90], dastU: [120, 90] };
-  const st = { ...xrDefaults('touch'), cupDepth: 0, cupProud: 0, cutMm: 6, neckInView: 0 };
+  const st = { ...xrDefaults('touch'), autoNeck: false, cupDepth: 0, cupProud: 0, cutMm: 6, neckInView: 0 };
   const L = {};
   for (const n of ['S15', 'M15', 'L15']) L[n] = xrPlan(pts, 0.1, { ...st, neck: n }).mm.lengthening;
   assert.ok(Math.abs(L.M15 - L.S15 - 2) < 1e-6 && Math.abs(L.L15 - L.M15 - 2) < 1e-6);

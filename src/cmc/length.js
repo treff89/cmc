@@ -12,6 +12,7 @@
 // 0.70 before and 0.78 after TOUCH arthroplasty (Touch publications synthesis); no normal range is assumed here.
 import { fitCircle2 } from './vec.js';
 import { applyPose, posedBone } from './apview.js';
+import { xrLength } from './xrayplan.js';
 
 const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const dot2 = (a, b) => a[0] * b[0] + a[1] * b[1];
@@ -99,8 +100,10 @@ export function ctArch(seg, id, art, labelPoints, pose = null) {
   const stt = art.past ? P(art.past.c) : null;
   const led = ledouxRatio({ stt, m1Head: P(M1.head), m2Base: P(id.M2.base), m2Head: P(id.M2.head) });
   const landmarks = mid2 && base2 && mid1 && beak ? { arch1: mid2.p, arch2: base2.p, arch3: mid1.p, beak: beak.p } : null;
+  // the reading shown in the app: circle through the first three points, distance of the beak from it along the M1
+  const four = landmarks && xrLength({ arch1: P(mid2.p), arch2: P(base2.p), arch3: P(mid1.p), beak: P(beak.p), m1head: P(M1.head), m1base: P(M1.base) }, 1).arch;
   return {
-    arch, ledoux: led, m1Ulnar, m2Radial, project: P, m1AxisUV: u, landmarks, pose: pose ? { from: pose.from, to: pose.to } : null,
+    arch, four, ledoux: led, m1Ulnar, m2Radial, project: P, m1AxisUV: u, landmarks, pose: pose ? { from: pose.from, to: pose.to } : null,
     note: pose ? `Measured on the CT projected along the palmar axis with the thumb moved to ${pose.to.ra.toFixed(0)}° radial and ${pose.to.pa.toFixed(0)}° palmar abduction.` : 'Measured on the CT projected along the palmar axis in the scan position of the thumb.',
   };
 }

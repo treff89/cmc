@@ -3,7 +3,7 @@
 // M1 axis from the resection level, the head centre (rigid with M1) is brought to the cup centre and the M1 translation
 // along its axis is the lengthening. Units: landmark coordinates in image pixels, results in mm.
 import { SYSTEMS, cupOf, stemOf, neckOf, val, cupProfile, stemSection } from './implants.js';
-import { PLAN_RULES, cupProudDefault } from './plan.js';
+import { PLAN_RULES, cupProudDefault, archTarget, neckFor } from './plan.js';
 
 export const XR_LANDMARKS = [
   { key: 'm1head', label: 'M1 head — distal end, on the MCP joint line', short: 'M1 head', color: '#7fb4ff' },
@@ -50,13 +50,13 @@ export function circle3(a, b, c) {
  * ~100 cm source distance gives ~1.03. Images of a thumb held away from the detector magnify more.
  */
 export const XR_MAGNIFICATION = 1.03;
-/** M1 resection from the base joint line: about 5 mm (TOUCH technique, the reamer then countersinks 0.5-1 mm). */
-export const XR_CUT_MM = 5;
+/** M1 resection from the base joint line: about 5 mm (TOUCH technique), half a millimetre more by the surgeon's preference, as in the CT plan. */
+export const XR_CUT_MM = 5.5;
 
 /** Default settings for a system. */
 export function xrDefaults(system = 'touch') {
   const sys = SYSTEMS[system];
-  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, neckInView: 0, cutMm: XR_CUT_MM, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, stemShift: 0, stemTilt: 0, autoStem: true, lengthTarget: 0, magnification: XR_MAGNIFICATION };
+  return { system, cup: sys.defaults.cup, stem: sys.stems[0].id, neck: sys.defaults.neck, autoNeck: true, neckInView: 0, cutMm: XR_CUT_MM, cupDepth: 2.0, cupProud: cupProudDefault(cupOf(sys, sys.defaults.cup)), stemProud: 0, cupTilt: 0, cupShift: 0, stemShift: 0, stemTilt: 0, autoStem: true, lengthTarget: 0, lengthAuto: true, magnification: XR_MAGNIFICATION };
 }
 
 /**
@@ -109,7 +109,9 @@ export function xrPlan(pts, mmPerPx, st) {
   const n = nP || nD;
   const a = unit(rot(n, st.cupTilt || 0));
   const ta = perp(a);
-  const cup = cupOf(sys, st.cup), stemSel = stemOf(sys, st.stem), neck = neckOf(sys, st.neck);
+  const cup = cupOf(sys, st.cup), stemSel = stemOf(sys, st.stem);
+  // length to aim for: the user's, else what the arch says once its four points are placed (by hand, so taken as they are)
+  const arch0 = st.lengthAuto ? xrLength(pts, mmPerPx).arch : null, target = arch0 ? archTarget(arch0.deficitMm, { auto: false }) : st.lengthTarget || 0;
   // trapezial cut `cupDepth` below the distal surface line; the cup rim stands `cupProud` above the cut
   // a surface sloped against the cup: the cut starts from its low side (same 30th-percentile rule as the CT planner)
   const hRef = -(0.5 - PLAN_RULES.cupLevelPct) * wD * Math.abs(dot(unit(sub(Du, Dr)), a));
@@ -154,10 +156,10 @@ export function xrPlan(pts, mmPerPx, st) {
   }
   const stemPoly = [...outlineL, ...outlineR.reverse()];
   // neck: from the stem top proximally, offset seen in this view by `neckInView` degrees (0 = offset out of plane)
-  const off = (neck.offset || 0) * (st.neckInView || 0) / 90;
-  const nv = unit(rot(mul(us, -1), off));
-  const Leff = val(neck.length) - PLAN_RULES.neckLossMm;
-  const H = add(T, mul(nv, Leff));
+  const headOf = (n) => add(T, mul(unit(rot(mul(us, -1), (n.offset || 0) * (st.neckInView || 0) / 90)), val(n.length) - PLAN_RULES.neckLossMm));
+  // auto: the length that comes closest to the target, in the offset chosen
+  const neck = st.autoNeck ? neckFor(sys, st.neck, target, (n) => dot(sub(C, headOf(n)), u)) : neckOf(sys, st.neck);
+  const H = headOf(neck);
   const shift = sub(C, H);
   const lengthening = dot(shift, u);
   const lateral = Math.abs(dot(shift, perp(u)));
@@ -180,7 +182,6 @@ export function xrPlan(pts, mmPerPx, st) {
   if (overhang > 0.5) warnings.push(`The cup rim reaches ${overhang.toFixed(1)} mm beyond the edge of the distal trapezial surface: check bone cover or move the cup.`);
   if (canal && Math.abs(canal.off) > 1) warnings.push(`The stem runs ${Math.abs(canal.off).toFixed(1)} mm off the middle of the canal at its narrowest level.`);
   const { ledoux, arch } = xrLength(pts, mmPerPx, lengthening);
-  const target = st.lengthTarget || 0;
   if (lengthening > target + PLAN_RULES.lengthenWarnMm) warnings.push(`Lengthening ${lengthening.toFixed(1)} mm is more than ${PLAN_RULES.lengthenWarnMm} mm beyond the target (${target.toFixed(1)} mm): risk of over-tensioning (stiffness, de Quervain tenosynovitis, wear). Use a shorter neck or resect more of the M1 base.`);
   if (lengthening < target - 2) warnings.push(`The thumb column is ${(target - lengthening).toFixed(1)} mm short of the target: risk of instability/dislocation. Consider a longer neck.`);
   if (fits.length) {
@@ -193,7 +194,7 @@ export function xrPlan(pts, mmPerPx, st) {
     cupAxis: a, cupRef: hasPast ? 'PAST' : 'DAST', stemAxis: us, stemRef: hasAxis ? 'canal' : mW ? 'walls' : 'M1 axis',
     deg: { cupPast, pastDast, stemM1: Math.abs(sang(us, u)) },
     mm: { overhang, stemOff: canal ? Math.abs(canal.off) : null, lengthening, lateral, trapHeight, poleToStt, cutMm: st.cutMm, m1Length: len(sub(Hd, B)) },
-    ledoux, arch,
+    ledoux, arch, target,
     shapes: {
       cup: cupPoly.map(toPx), stem: stemPoly.map(toPx), neck: [toPx(T), toPx(H)], head: toPx(H), centre: toPx(C),
       cut: [toPx(add(T, mul(perp(u), 9))), toPx(add(T, mul(perp(u), -9)))],

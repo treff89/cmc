@@ -82,12 +82,15 @@ The app uses the DM range: Konos and Sphere cups, and straight and 15° DM necks
 
 | Rule | Value | Basis |
 |---|---|---|
-| Stem choice (CT) | largest stem whose width and depth fill ≤ 94% of the canal at every level | calibrated on the two CT cases: size 0 filled 0.91; on the XS case, size 0 would have filled 0.97 |
+| Stem choice (CT) | largest stem whose width and depth fill ≤ 91% of the canal at every level (the middle one of three neighbouring readings) | calibrated on the two CT cases, with the canal measured by rays |
 | Stem choice (radiograph) | largest stem whose width fills ≤ 79% of the canal width at the isthmus | calibrated on case 2 (XS); case 3 (stem 4) gives 3–4 |
 | Cup seating | trapezial flat cut; cup rim 1 mm proud of it (conical), 0.5 mm (spherical) | surgeon's practice; adjustable separately from the cut depth |
 | Stem seating | flush with the M1 cut (0 mm proud) | adjustable separately from the resection level |
 | Cup position | rim at the 30th percentile height of the distal trapezial surface; centred on it; tilt ≤ 20° radial/ulnar, no dorsal tilt | Brauns et al. 2019 (cup orientation vs the proximal trapezial surface) |
-| Neck | 15° offset family; length closest to the length target | technique; target 0 = iso-length |
-| Lengthening warning | > 2 mm beyond the target | over-tensioning (stiffness, de Quervain tenosynovitis, wear) |
+| M1 resection (CT) | 2.5 mm beyond the centre of the M1 articular surface | surgeon's preference (2.0 before 23 Dec 2026); on the post-op films cases 1 and 2 were cut 8.7 and 9.5 mm from the base |
+| M1 resection (radiograph) | 5.5 mm from the base joint line | TOUCH technique (about 5 mm) plus the same 0.5 mm |
+| Neck | 15° offset family; length closest to the length target | technique |
+| Length target | shortening read from the M1–M2 arch, minus 1.5 mm when the points were placed automatically; 0 to 2 mm, in steps of 0.5; 0 after a fusion takedown | healthy wrists read +1.9 mm (SD 3.3); case 1, deficit about 7 mm, was lengthened by 1.3 mm |
+| Lengthening warning | > 2 mm beyond the target | over-tensioning (stiffness, wear). De Quervain tenosynovitis: linked to lengthening in Decroix 2026 (53 cases), no link in other series |
 | Arch | circle through the M2 radial border and the M1 ulnar border; an M1 below the circle = shortening | Duché & Trabelsi, Hand Surg Rehabil 2022 |
 | Ledoux ratio | (STT joint → M1 head) / M2 length | reported pre → post 0.70 → 0.78 |
